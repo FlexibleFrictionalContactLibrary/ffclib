@@ -13,7 +13,7 @@ evaluates the errors of a candidate solution. The problems themselves are in the
 repository [ffclib-library](https://github.com/FlexibleFrictionalContactLibrary/ffclib-library) (Git LFS), as
 fclib keeps its collection in fclib-library.
 
-**Status:** being refactored. Done: file format, reading and writing, error measures, solvers (Gauss–Seidel/SOR;
+**Status:** being refactored. Done: file format, reading and writing, error measures, solvers (Gauss–Seidel/SOR, Schur-complement PGS/NSGS, semismooth Newton;
 Clarabel, SCS, QOCO, ConicXX and cuOpt for the convexified law), `examples/solve.cpp`. `extras/` holds the previous benchmark,
 untouched and not built.
 
@@ -25,8 +25,12 @@ untouched and not built.
 | `src/ffclib/io.hpp` | `read()`, `write()` of a `Record`: problem, fclib's info strings, solution, guesses |
 | `src/ffclib/error.hpp` | `errors()`: balance, bilateral rows, contacts with Coulomb's and the convexified law |
 | `src/ffclib/cone.hpp` | projection onto the friction cone |
+| `src/ffclib/schur.hpp` | `SchurComplement`: LDLᵀ of K, contact blocks of the effective Delassus matrix W (error measure, Schur Gauss–Seidel) |
 | `src/ffclib/solver/solver.hpp` | what all solvers share: `Law` (Coulomb or convexified), `Result` |
 | `src/ffclib/solver/gauss_seidel.hpp` | `gaussSeidel()`: naive projected Gauss–Seidel / SOR on the global problem |
+| `src/ffclib/solver/schur_gauss_seidel.hpp` | `schurGaussSeidel()`: PGS or NSGS (exact local solve) on the contacts, bilateral rows eliminated exactly through an LDLᵀ of K |
+| `src/ffclib/solver/local.hpp` | `solveLocal()`: one contact's 3×3 problem (both laws) in closed form up to a quartic root |
+| `src/ffclib/solver/newton.hpp` | `semismoothNewton()`: semismooth Newton on the natural map, (v, λ) exact at every iterate |
 | `src/ffclib/solver/conic/cone_program.hpp` | the convexified problem as a cone program, `ConicSettings` |
 | `src/ffclib/solver/conic/clarabel.hpp`, `scs.hpp`, `qoco.hpp`, `conicxx.hpp`, `cuopt.hpp` | `clarabel()`, `scs()`, `qoco()`, `conicxx()` (CPU), `cuopt()` (GPU), each behind `FFCLIB_WITH_<NAME>` |
 
@@ -59,9 +63,13 @@ form with the cones on the rows (percussions = duals); cuOpt returns no duals wi
 ```
 balance      ‖M v − (f + H r + G λ)‖∞                              momentum
 bilateral    ‖Gᵀv + b + Cλ‖∞                                       velocity
-contacts     max_c ‖r_c − proj_K(r_c − ρ_c û_c)‖ / ρ_c,   ρ_c = 1 / λ_max(H_cᵀ M⁻¹ H_c)
+contacts     max_c ‖r_c − proj_K(r_c − ρ_c û_c)‖ / ρ_c,   ρ_c = 1 / λ_max(W_cc),  W = Hᵀ(M + G(C + Δ)⁻¹Gᵀ)⁻¹H
              Coulomb: û_c = u_c + (μ_c ‖u_T,c‖, 0, 0)     convexified: û_c = u_c
 ```
+
+W is the effective Delassus matrix with the bilateral rows eliminated (`schur.hpp`): an LDLᵀ of the quasi-definite
+K = [M, G; Gᵀ, −C − Δ], Δ only on rows without compliance, 1e-10 of each row's own mobility; without bilateral rows
+W = HᵀM⁻¹H. It weighs a contact by the mobility it actually has, e.g. a light rod node tied to its rod by stiff rows.
 
 Every solver returns its own v (the conic solvers their primal velocity, cuOpt the velocity variable of its force form,
 Gauss–Seidel M⁻¹(f + Hr + Gλ)); the percussions are the duals (cuOpt: its variables).
@@ -84,7 +92,7 @@ A different HDF5 installation: `-DHDF5_ROOT=<prefix>`.
 ```bash
 cmake -S . -B build -DFFCLIB_WITH_CLARABEL=ON -DFFCLIB_WITH_SCS=ON -DFFCLIB_WITH_QOCO=ON -DFFCLIB_WITH_CONICXX=ON
 cmake --build build -j
-ctest --test-dir build              # test_io (incl. compatibility with fclib, fetched), test_error, test_gauss_seidel, test_conic
+ctest --test-dir build              # test_io (incl. compatibility with fclib, fetched), test_error, test_gauss_seidel, test_schur_gauss_seidel, test_local, test_newton, test_conic
 cmake --install build --prefix <prefix>
 ```
 

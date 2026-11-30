@@ -9,8 +9,11 @@
 //   bilateral    ||G^T v + b + C lambda||_inf                                    velocity
 //   contact      max_c ||r_c - proj_K(r_c - rho_c u_hat_c)|| / rho_c             velocity
 //
-// with u = H^T v + w, the Euclidean norm, rho_c = 1 / lambda_max(H_c^T M^-1 H_c) per contact (contacts with
-// H_c = 0 have no velocity and are skipped), and the contact error for both laws:
+// with u = H^T v + w, the Euclidean norm, rho_c = 1 / lambda_max(W_cc) per contact with the effective Delassus
+// block W_cc = H_c^T (M + G (C + Delta)^-1 G^T)^-1 H_c of the bilateral rows eliminated (schur.hpp; Delta only on
+// the rows without compliance, 1e-10 of their own mobility), i.e. H_c^T M^-1 H_c without bilateral rows. Contacts
+// with H_c = 0 have no velocity and are skipped; contacts that the bilateral rows block completely (W_cc = 0) use
+// H_c^T M^-1 H_c. The contact error for both laws:
 //
 //   Coulomb's law     u_hat_c = u_c + (mu_c ||u_T,c||, 0, 0)    (De Saxce's shift)
 //   convexified law   u_hat_c = u_c                             (what conic solvers solve)

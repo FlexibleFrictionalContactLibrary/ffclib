@@ -3,11 +3,14 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <memory>
 #include <stdexcept>
+#include <vector>
 
 #include <Eigen/Eigenvalues>
 
 #include <ffclib/cone.hpp>
+#include <ffclib/schur.hpp>
 
 namespace ffclib {
 
@@ -22,24 +25,6 @@ double maxAbs(const Vector& x) {
     double m = 0;
     for (const double xi : x) m = nanMax(m, std::abs(xi));
     return m;
-}
-
-// Dot product of column i of A and column j of B (both with ascending row indices).
-double columnDot(const SparseMatrix& A, Eigen::Index i, const SparseMatrix& B, Eigen::Index j) {
-    double sum = 0;
-    SparseMatrix::InnerIterator a(A, i), b(B, j);
-    while (a && b) {
-        if (a.row() < b.row()) {
-            ++a;
-        } else if (b.row() < a.row()) {
-            ++b;
-        } else {
-            sum += a.value() * b.value();
-            ++a;
-            ++b;
-        }
-    }
-    return sum;
 }
 
 }  // namespace
@@ -61,14 +46,28 @@ Errors errors(const Problem& pb, const Solution& candidate) {
 
     Vector u = pb.w;
     u.noalias() += pb.H.transpose() * v;
-    const SparseMatrix MinvH = MassInverse(pb.M)(pb.H);
+    SchurComplement schur(pb);
+    std::vector<int> blockRows;
+    std::vector<double> blockValues;
+    std::unique_ptr<MassInverse> Minv;  // only for contacts that the bilateral rows block completely
     for (int c = 0; c < pb.nc(); ++c) {
-        Eigen::Matrix3d D;  // H_c^T M^-1 H_c
-        for (int i = 0; i < 3; ++i)
-            for (int j = i; j < 3; ++j) D(i, j) = D(j, i) = columnDot(pb.H, 3 * c + i, MinvH, 3 * c + j);
-        Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> eig;
-        eig.computeDirect(D, Eigen::EigenvaluesOnly);
-        const double lambdaMax = eig.eigenvalues()[2];
+        schur.contactBlock(c, blockRows, blockValues);
+        double lambdaMax = 0;
+        if (!blockRows.empty()) {
+            const double rho = contactStep(delassusBlock(blockRows, blockValues, schur.inverseD()));
+            if (rho > 0) {
+                lambdaMax = 1 / rho;
+            } else {
+                // W_cc = 0: the contact's velocity does not depend on its percussion; the unconstrained mobility.
+                if (!Minv) Minv = std::make_unique<MassInverse>(pb.M);
+                const Eigen::MatrixXd Hc = pb.H.middleCols(3 * c, 3);
+                Eigen::MatrixXd MinvHc(Hc.rows(), 3);
+                for (int j = 0; j < 3; ++j) MinvHc.col(j) = (*Minv)(Vector(Hc.col(j)));
+                const Eigen::Matrix3d D = Hc.transpose() * MinvHc;
+                const double rhoMass = contactStep(D);
+                lambdaMax = rhoMass > 0 ? 1 / rhoMass : 0;
+            }
+        }
         if (!(lambdaMax > 0)) continue;
         const double rho = 1 / lambdaMax;
 

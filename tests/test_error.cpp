@@ -2,18 +2,20 @@
 //   1. closed-form solutions: a sticking and a sliding point mass, a slider on a compliant spring row, each
 //      condition perturbed alone;
 //   2. NaN in a candidate gives NaN in the errors that use it;
-//   3. a random problem against a dense evaluation of the definition, for diagonal and non-diagonal M.
+//   3. a random problem (compliant and perfect rows) against a dense evaluation of the definition, for diagonal
+//      and non-diagonal M.
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
 #include <string>
 
-#include <Eigen/Cholesky>
 #include <Eigen/Eigenvalues>
+#include <Eigen/LU>
 
 #include <ffclib/cone.hpp>
 #include <ffclib/error.hpp>
+#include <ffclib/schur.hpp>
 
 #include "common.hpp"
 
@@ -36,8 +38,7 @@ void testClosedForm() {
     pb.f = test::kSliding;
     const ffclib::Solution slide{Eigen::Vector4d(0.75, 0, 0, 0.1), Eigen::Vector3d(1, -0.5, 0), lambda};
     e = ffclib::errors(pb, slide);
-    expect(e.balance < tol && e.bilateral < tol && e.coulomb < tol && std::abs(e.convexified - 0.5 * std::sqrt(0.45)) < tol,
-           "sliding contact: Coulomb's law holds, the convexified law not");
+    expect(e.balance < tol && e.bilateral < tol && e.coulomb < tol && std::abs(e.convexified - 0.5 * std::sqrt(0.45)) < tol, "sliding contact: Coulomb's law holds, the convexified law not");
 
     // lambda + 1e-3 at the same velocity: the slider's balance is off by G 1e-3, its spring row by C 1e-3.
     ffclib::Solution perturbed = slide;
@@ -60,14 +61,23 @@ void testClosedForm() {
 // The definition in error.hpp, evaluated with dense matrices.
 ffclib::Errors denseErrors(const ffclib::Problem& pb, const ffclib::Solution& s) {
     const Eigen::MatrixXd M = pb.M.toDense(), H = pb.H.toDense(), G = pb.G.toDense(), C = pb.C.toDense();
-    const Eigen::LLT<Eigen::MatrixXd> llt(M);
+    // The effective Delassus matrix W = H^T (K^-1)_vv H with K = [M, G; G^T, -C - Delta] (schur.hpp).
+    const int nv = pb.nv(), nb = pb.nb();
+    Eigen::MatrixXd K = Eigen::MatrixXd::Zero(nv + nb, nv + nb);
+    K.topLeftCorner(nv, nv) = M;
+    K.topRightCorner(nv, nb) = G;
+    K.bottomLeftCorner(nb, nv) = G.transpose();
+    K.bottomRightCorner(nb, nb) = -C;
+    for (int k = 0; k < nb; ++k)
+        if (C(k, k) == 0) K(nv + k, nv + k) = -ffclib::SchurComplement::kDefaultRegularization / (G.col(k).array().square() / M.diagonal().array()).sum();
+    const Eigen::MatrixXd Kinv = K.inverse();
     const ffclib::Vector u = H.transpose() * s.v + pb.w;
     ffclib::Errors e;
     e.balance = (M * s.v - pb.f - H * s.r - G * s.lambda).cwiseAbs().maxCoeff();
     e.bilateral = pb.nb() > 0 ? (G.transpose() * s.v + pb.b + C * s.lambda).cwiseAbs().maxCoeff() : 0;
     for (int c = 0; c < pb.nc(); ++c) {
         const Eigen::MatrixXd Hc = H.middleCols(3 * c, 3);
-        const Eigen::Matrix3d D = Hc.transpose() * llt.solve(Hc);
+        const Eigen::Matrix3d D = Hc.transpose() * Kinv.topLeftCorner(nv, nv) * Hc;
         const double lambdaMax = Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d>(D).eigenvalues()[2];
         const Eigen::Vector3d rc = s.r.segment<3>(3 * c), uc = u.segment<3>(3 * c);
         const double mu = pb.mu[c];

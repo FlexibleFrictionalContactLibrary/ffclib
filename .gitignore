@@ -7,3 +7,8 @@ __pycache__/
 # Problem files belong to ffclib-library (Git LFS), not to this repository
 *.h5
 *.hdf5
+third_party*
+
+# TODO: remove these later
+ffclib_cluster.md
+ffclib-solvers*
