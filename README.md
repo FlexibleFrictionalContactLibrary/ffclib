@@ -1,20 +1,55 @@
 # ffclib — Flexible Frictional Contact Library
 
-fclib's global frictional contact problem, extended by **compliant bilateral constraints**:
+fclib's global frictional contact problem, extended by **compliant bilateral constraints**: one time step of a
+multibody or finite element system with frictional contacts, in velocities and percussions (impulses over the step).
 
 ```
-M v = H r + G λ + f
-Gᵀ v + b + C λ = 0                     C = 0: fclib's perfect constraints
-u = Hᵀ v + w,   K*_μ ∋ û ⊥ r ∈ K_μ     per contact, û = u + (μ‖u_T‖, 0, 0)
+M v = f + H r + G λ                    balance                       (momentum)
+Gᵀ v + b + C λ = 0                     bilateral rows                (velocity)
+u = Hᵀ v + w                           contact velocities            (velocity)
+K*_μc ∋ û_c ⊥ r_c ∈ K_μc               contact law, each contact c
 ```
+
+| symbol | size | meaning |
+|---|---|---|
+| v | nv | the velocities at the end of the step (unknown) |
+| M | nv × nv | the mass matrix, symmetric positive definite |
+| f | nv | the momentum without contact and bilateral percussions (e.g. M v_start + h × applied forces) |
+| r | 3 nc | the contact percussions (unknown), r_c = (r_N, r_T1, r_T2) in the contact's local frame (normal, two tangents) |
+| H | nv × 3 nc | the contact force directions; Hᵀ maps v to the contacts' relative velocities |
+| w | 3 nc | the contact velocities' constant part, u = Hᵀv + w |
+| λ | nb | the bilateral percussions (unknown) |
+| G | nv × nb | the bilateral force directions |
+| b | nb | the constant part of the bilateral rows |
+| C | nb × nb | the rows' compliance, symmetric positive semidefinite; C = 0: perfect rows (plain fclib) |
+| μ | nc | the friction coefficients (μ_c = 0: frictionless) |
+
+Per contact c (local frame: normal N, tangents T1, T2) the contact quantities are blocks of three,
+r = (r_1, …, r_nc), r_c = (r_c,N, r_c,T1, r_c,T2) ∈ ℝ³ (likewise u_c, w_c), and H = (H_1, …, H_nc) with
+H_c ∈ ℝ^(nv×3) the contact's three force directions, so H r = Σ_c H_c r_c and u_c = H_cᵀ v + w_c.
+
+Contact law. The friction cone of contact c and its dual are
+
+```
+K_μ  = { x = (x_N, x_T1, x_T2) ∈ ℝ³ : ‖x_T‖ ≤ μ x_N, x_T = (x_T1, x_T2) }     (percussions)
+K*_μ = { y = (y_N, y_T1, y_T2) ∈ ℝ³ : μ ‖y_T‖ ≤ y_N, y_T = (y_T1, y_T2) }     (velocities)
+```
+
+and `K* ∋ û ⊥ r ∈ K` means r ∈ K_μ, û ∈ K*_μ and ûᵀr = 0 (complementarity). With De Saxcé's shift
+û_c = u_c + (μ_c ‖u_T,c‖, 0, 0) this is **Coulomb's law**: no contact force when the contact separates (u_N > 0),
+sticking (u = 0) with any r in the cone, or sliding (u_N = 0) with r on the cone's boundary opposite to u_T. Without
+the shift (û_c = u_c), the **convexified law** (associated friction): the same cone conditions, but a sliding contact
+also separates, u_N = μ‖u_T‖. It is the optimality condition of a convex cone program and is what the conic solvers
+solve; Coulomb's law is not convex.
 
 The C++ library reads and writes such problems in fclib's HDF5 layout plus the matrix `C` (`FORMAT.md`) and
 evaluates the errors of a candidate solution. The problems themselves are in the separate
 repository [ffclib-library](https://github.com/FlexibleFrictionalContactLibrary/ffclib-library) (Git LFS), as
 fclib keeps its collection in fclib-library.
 
-**Status:** being refactored. Done: file format, reading and writing, error measures, solvers (Gauss–Seidel/SOR;
-Clarabel, SCS, QOCO, ConicXX and cuOpt for the convexified law), `examples/solve.cpp`. `extras/` holds the previous benchmark,
+**Status:** being refactored. Done: file format, reading and writing, error measures, solvers (Schur-complement
+Gauss–Seidel, the default; naive Gauss–Seidel/SOR; Clarabel, SCS, QOCO, ConicXX and cuOpt for the convexified law),
+`examples/solve.cpp`. `extras/` holds the previous benchmark,
 untouched and not built.
 
 ## Library
@@ -25,53 +60,94 @@ untouched and not built.
 | `src/ffclib/io.hpp` | `read()`, `write()` of a `Record`: problem, fclib's info strings, solution, guesses |
 | `src/ffclib/error.hpp` | `errors()`: balance, bilateral rows, contacts with Coulomb's and the convexified law |
 | `src/ffclib/cone.hpp` | projection onto the friction cone |
+| `src/ffclib/schur.hpp` | `SchurComplement`: LDLᵀ of K = [M, G; Gᵀ, −C], contact blocks of the effective Delassus matrix (error measure, Schur Gauss–Seidel) |
+| `src/ffclib/ordering.hpp` | fill-reducing orderings of K: nested dissection (default, keeps the elimination tree low), AMD, METIS (optional) |
 | `src/ffclib/solver/solver.hpp` | what all solvers share: `Law` (Coulomb or convexified), `Result` |
-| `src/ffclib/solver/gauss_seidel.hpp` | `gaussSeidel()`: naive projected Gauss–Seidel / SOR on the global problem |
-| `src/ffclib/solver/conic/cone_program.hpp` | the convexified problem as a cone program, `ConicSettings` |
+| `src/ffclib/solver/schur_gauss_seidel.hpp` | `schurGaussSeidel()`, **the default solver**: Gauss–Seidel on the contacts (local solvers: one projection onto the friction cone, Alart and Curnier's projections, or the exact local solution), bilateral rows eliminated exactly through an LDLᵀ of K, Nesterov's extrapolation |
+| `src/ffclib/solver/gauss_seidel.hpp` | `gaussSeidel()`: naive projected Gauss–Seidel / SOR on the global problem (contacts and bilateral rows) |
+| `src/ffclib/solver/local.hpp` | `solveLocal()`: one contact's 3×3 problem (both laws) in closed form up to a quartic root |
+| `src/ffclib/solver/conic/cone_program.hpp` | the convexified problem as a cone program (`coneProgram()`), the dual of any cone program (`dualProgram()`), the reduced dual (`reducedDualProgram()`), `ConicSettings` |
 | `src/ffclib/solver/conic/clarabel.hpp`, `scs.hpp`, `qoco.hpp`, `conicxx.hpp`, `cuopt.hpp` | `clarabel()`, `scs()`, `qoco()`, `conicxx()` (CPU), `cuopt()` (GPU), each behind `FFCLIB_WITH_<NAME>` |
 
 ```cpp
 #include <ffclib/io.hpp>
 #include <ffclib/solver/conic/clarabel.hpp>
-#include <ffclib/solver/gauss_seidel.hpp>
+#include <ffclib/solver/schur_gauss_seidel.hpp>
 
 const ffclib::Record rec = ffclib::read("slinky_000500.hdf5");   // plain fclib files work too (C = 0)
-ffclib::GaussSeidelSettings settings;                            // Coulomb's law, atol 1e-6, rtol 0
-const ffclib::Result res = ffclib::gaussSeidel(rec.problem, settings, &rec.guesses.front());
+ffclib::SchurGaussSeidelSettings settings;                       // Coulomb's law, atol 1e-6, rtol 0
+const ffclib::Result res = ffclib::schurGaussSeidel(rec.problem, settings, &rec.guesses.front());
 // res.solution (v, r, lambda), res.converged, res.status, res.iterations, res.seconds, res.errors.{balance, bilateral, coulomb, convexified}
 const ffclib::Result conic = ffclib::clarabel(rec.problem);      // the convexified law, Clarabel's defaults
 const ffclib::Errors e = ffclib::errors(rec.problem, *rec.solution);  // of any candidate (v, r, lambda)
 ```
 
-`examples/solve.cpp` is this as a program: `build/ffclib_solve FILE [--solver NAME] [--atol A] [--rtol R] ...`; an unknown `NAME`
-lists the solvers of the build.
+`examples/solve.cpp` is this as a program: `build/ffclib_solve FILE [--solver NAME] [--atol A] [--rtol R] ...`
+(default solver `schur-gauss-seidel-project-soc`); `ffclib_solve --help` lists the options and the solvers of the build.
 
 **Solvers.** Each returns a `Result` with the errors of its solution and takes an absolute and a relative
-tolerance, `atol` and `rtol`. Gauss–Seidel stops when every update of a sweep met them: the natural map of the
-projection step (its increment divided by the step), normal and tangential parts separately, against
-atol + rtol × the relative contact velocity, as CardilloCxx's projection solvers. The conic solvers solve the
-convexified law (no De Saxcé shift) and pass `atol`, `rtol` to their own stopping tests, which do not bound the
-error (`ConicSettings`, 0: the solver's default). Clarabel, SCS, QOCO and ConicXX get the velocity
-form with the cones on the rows (percussions = duals); cuOpt returns no duals with cone constraints and gets the force form, its dual.
+tolerance, `atol` and `rtol`. The Gauss–Seidel solvers solve either law (Coulomb's law with the shift taken from the
+current velocity in every update; no outer fixed point is needed) and stop when every update of a sweep met them: the
+natural map of the projection step (its increment divided by the step), normal and tangential parts separately,
+against atol + rtol × the relative contact velocity, as CardilloCxx's projection solvers. The conic solvers solve the
+convexified law and pass `atol`, `rtol` to their own stopping tests, which do not bound the error (`ConicSettings`,
+0: the solver's default). Clarabel, SCS, QOCO and ConicXX get either the cone program in the velocity form (v the
+variables, the percussions the duals of the cone rows, `coneProgram()`) or its dual cone program (v and the
+percussions the variables, `dualProgram()`, built generically from any cone program) or the dual without the copies
+π = λ of the compliant multipliers (`reducedDualProgram()`), chosen by `ConicSettings::form`
+(`--form primal|dual|reduced-dual`). cuOpt gets one of the two dual forms, the dual (its default) or the reduced dual:
+it has no cone type (a second-order cone is a quadratic constraint for it) and returns no duals for problems with
+quadratic constraints, so the percussions must be variables; the velocity form throws (`cuopt.hpp`).
 
 **Errors** (`error.hpp`) of a candidate (v, r, λ), one per condition of the problem, each at the candidate itself:
 
 ```
-balance      ‖M v − (f + H r + G λ)‖∞                              momentum
-bilateral    ‖Gᵀv + b + Cλ‖∞                                       velocity
-contacts     max_c ‖r_c − proj_K(r_c − ρ_c û_c)‖ / ρ_c,   ρ_c = 1 / λ_max(H_cᵀ M⁻¹ H_c)
-             Coulomb: û_c = u_c + (μ_c ‖u_T,c‖, 0, 0)     convexified: û_c = u_c
+balance      ‖M v − (f + H r + G λ)‖∞                           momentum
+bilateral    ‖Gᵀv + b + Cλ‖∞                                    velocity
+contacts     max_c ‖r_c − proj_K_μc(r_c − ρ_c û_c)‖₂ / ρ_c      velocity
+             Coulomb's law: û_c = u_c + (μ_c ‖u_T,c‖, 0, 0)     convexified law: û_c = u_c
 ```
 
-Every solver returns its own v (the conic solvers their primal velocity, cuOpt the velocity variable of its force form,
-Gauss–Seidel M⁻¹(f + Hr + Gλ)); the percussions are the duals (cuOpt: its variables).
+proj_K_μc is the Euclidean projection onto contact c's friction cone (`cone.hpp`). The contact error is the natural map
+of the law: it vanishes exactly where the law holds, and divided by ρ_c it is a velocity. The weight is
+ρ_c = 1 / (largest eigenvalue of W_cc), with the contact's **effective Delassus block**
+
+```
+W_cc = H_cᵀ M⁻¹ H_c − H_cᵀ M⁻¹ G S⁻¹ Gᵀ M⁻¹ H_c,     S = Gᵀ M⁻¹ G + C
+```
+
+the contact's free mobility minus what the bilateral rows take away; S is the Schur complement of M in the KKT matrix
+K = [M, G; Gᵀ, −C] of the balance and the bilateral rows. S is invertible for compliant and for perfect rows (C = 0)
+as long as the perfect rows are not redundant; without bilateral rows W_cc = H_cᵀ M⁻¹ H_c. By the block inverse of K,
+the bracket M⁻¹ − M⁻¹ G S⁻¹ Gᵀ M⁻¹ is (K⁻¹)_vv, the top left nv × nv block of K⁻¹ (its velocity rows and columns), so
+
+```
+W_cc = H_cᵀ (K⁻¹)_vv H_c = Ĥ_cᵀ K⁻¹ Ĥ_c,     Ĥ_c = [H_c; 0] ∈ ℝ^((nv+nb)×3),
+```
+
+which is how the code evaluates it: `contactRho()` factorizes K once (LDLᵀ, `schur.hpp`) and forms neither M⁻¹ nor S.
+The LDLᵀ with 1×1 pivots exists for compliant rows; perfect rows work unless the fill-reducing ordering puts one before
+its velocities (all current problems have compliant rows). Contacts with W_cc = 0 are skipped. The solvers compute ρ
+outside their timing, as part of the error, not of the solve.
+
+Every solver returns its own v (the conic solvers their velocity variable in either form, Gauss–Seidel
+M⁻¹(f + Hr + Gλ), the Schur Gauss–Seidel v from K and r); the percussions are the duals of the cone rows (in the dual
+program and in the Gauss–Seidel solvers: variables).
+
+**Contact scaling of the cone programs.** The cone program scales the rows of contact c by σ_c = √ρ_c (and the
+tangential rows by μ_c, which maps K_μ to the unit second-order cone): the slack is s_c = σ_c S_c u_c and the dual
+z_c = S_c⁻¹ r_c / σ_c, S_c = diag(1, μ_c, μ_c). Any row factor a leaves the product s_cᵀz_c = u_cᵀr_c (an energy)
+unchanged and turns the natural map of the pair into ‖z_c − proj(z_c − s_c)‖ = ‖r − proj(r − a² u)‖ / a (exactly for
+μ_c = 1, in the cone's metric otherwise). Only a = √ρ_c puts ffclib's weight ρ_c inside the projection, and only then
+do s_c and z_c have the same units (√energy); a = 1 would subtract a velocity from a percussion, a = ρ_c would weight
+with ρ_c². The scale changes neither the solution nor an interior point method's central path (the Nesterov–Todd
+scaling absorbs positive factors per cone), only the units in which the solvers' stopping tests see the contacts.
 
 **Conic tolerances and these errors.** The conic solvers stop on the residuals of their KKT conditions, scaled by the
 largest data and iterates (‖f‖, ‖v‖, the percussions; QOCO's gap relative to the objective ½vᵀMv − fᵀv). The errors
 above are these residuals unscaled: the stationarity is the balance, the zero rows are the bilateral rows, cone
 membership and complementarity the contacts. An interior point method stops with r_c·u_c ≈ gap/nc at every contact,
-so the contact error ≈ √(gap/(nc ρ_c)) falls only with the square root of the gap (`net_wires_000030`, QOCO: gap 3e-3 →
-3e-6, contact error 3e-2 → 1.6e-3).
+so the contact error ≈ √(gap/(nc ρ_c)) falls only with the square root of the gap.
 
 ## Build and install
 
@@ -84,7 +160,7 @@ A different HDF5 installation: `-DHDF5_ROOT=<prefix>`.
 ```bash
 cmake -S . -B build -DFFCLIB_WITH_CLARABEL=ON -DFFCLIB_WITH_SCS=ON -DFFCLIB_WITH_QOCO=ON -DFFCLIB_WITH_CONICXX=ON
 cmake --build build -j
-ctest --test-dir build              # test_io (incl. compatibility with fclib, fetched), test_error, test_gauss_seidel, test_conic
+ctest --test-dir build              # test_io (incl. compatibility with fclib, fetched), test_error, test_ordering, test_gauss_seidel, test_schur_gauss_seidel, test_local, test_conic
 cmake --install build --prefix <prefix>
 ```
 
@@ -94,6 +170,22 @@ Conic solvers (all OFF by default): `-DFFCLIB_WITH_CLARABEL=ON` (needs Rust/carg
 only with an NVIDIA GPU). A top-level build makes the shared `libffclib`, which carries Clarabel, QOCO and ConicXX
 and exports only `ffclib::` symbols; SCS's `libscsdir` is installed next to it. The built solvers are visible to
 users as the compile definitions `FFCLIB_WITH_<NAME>`.
+
+**METIS** (optional, `-DFFCLIB_WITH_METIS=ON`): the ordering `Ordering::METIS` (`--ordering metis`). ffclib's own
+nested dissection orders the current problems as well as METIS, so it is not needed. An installed METIS 5 is used
+if CMake finds `metis.h` and the library (another prefix: `-DCMAKE_PREFIX_PATH=<prefix>`); otherwise METIS 5.2.1 and
+GKlib are fetched and compiled into ffclib. Installing it:
+
+```bash
+sudo apt install libmetis-dev        # Debian, Ubuntu
+sudo dnf install metis-devel         # Fedora, RHEL (EPEL)
+sudo pacman -S metis                 # Arch
+brew install metis                   # macOS
+conda install -c conda-forge metis   # conda, any platform (then -DCMAKE_PREFIX_PATH=$CONDA_PREFIX)
+```
+
+Debian and Ubuntu package METIS 5.1.0 with 32-bit indices (`libmetis5` alone has no header); ffclib works with 32- and
+64-bit indices.
 
 **Installed:**
 

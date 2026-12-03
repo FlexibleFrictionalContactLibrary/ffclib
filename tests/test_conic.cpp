@@ -1,9 +1,14 @@
 // The conic solvers:
 //   1. the cone program: at a candidate (v, r, lambda) its stationarity and slack rows are the problem's
-//      equations, and solutionFromConeProgram() recovers the candidate;
+//      equations (the contact rows scaled by sigma_c = sqrt(rho_c)), and solutionFromConeProgram() recovers the
+//      candidate; its dual program (dualProgram()) has the stationarity and z_K as rows, the same objective, and
+//      gives the candidate from its variables; the same for the reduced dual (reducedDualProgram());
 //   2. every built solver (Clarabel, SCS, QOCO, ConicXX, cuOpt) on the closed-form point mass (convexified law) and on a random
-//      feasible problem. A solver without a solution because of its platform (cuOpt without GPU) is skipped.
+//      feasible problem, with the primal, the dual and the reduced dual program (cuOpt: both dual programs; the primal
+//      throws std::invalid_argument). A solver without a solution because of its platform (cuOpt without GPU) is skipped.
 
+#include <cmath>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -47,22 +52,27 @@ void testConeProgram() {
         if (pb.mu[c] == 0) r.segment<2>(3 * c + 1).setZero();
     }
 
-    const ffclib::ConeProgram cp = ffclib::coneProgram(pb);
+    const ffclib::Vector rho = ffclib::contactRho(pb);
+    const ffclib::ConeProgram cp = ffclib::coneProgram(pb, rho);
     const int rows = nb + static_cast<int>(frictionless.size() + 3 * frictional.size());
     expect(cp.P.cols() == nv + npi && cp.A.rows() == rows && cp.dims.zero == nb && cp.dims.nonneg == static_cast<int>(frictionless.size()) && cp.dims.soc == std::vector<int>(frictional.size(), 3),
            "cone program: sizes");
 
-    // x = (v, pi = lambda of the compliant rows), z = (-lambda, S_c^-1 r_c).
+    const ffclib::Vector sigma = rho.cwiseSqrt();
+    expect(cp.sigma.size() == pb.nc() && maxDiff(cp.sigma, sigma) == 0 && (sigma.array() > 0).all(), "cone program: contact scales sqrt(rho_c)");
+
+    // x = (v, pi = lambda of the compliant rows), z = (-lambda, S_c^-1 r_c / sigma_c).
     ffclib::Vector x(nv + npi), z(rows);
     x << v, lambda.head(npi);
     z.head(nb) = -lambda;
     int row = nb;
-    for (int c : frictionless) z[row++] = r[3 * c];
+    for (int c : frictionless) z[row++] = r[3 * c] / sigma[c];
     for (int c : frictional) {
         z.segment<3>(row) << r[3 * c], r[3 * c + 1] / pb.mu[c], r[3 * c + 2] / pb.mu[c];
+        z.segment<3>(row) /= sigma[c];
         row += 3;
     }
-    const ffclib::SparseMatrix P = cp.P.selfadjointView<Eigen::Upper>();
+    const ffclib::CSC P = cp.P.selfadjointView<Eigen::Upper>();
     const ffclib::Vector stationarity = P * x + cp.q + cp.A.transpose() * z;
     const ffclib::Vector balance = pb.M * v - pb.f - pb.H * r - pb.G * lambda;
     const double tol = 1e-12;
@@ -73,27 +83,54 @@ void testConeProgram() {
     ffclib::Vector expected(rows);
     expected.head(nb) = -(pb.G.transpose() * v + pb.b + pb.C * lambda);
     row = nb;
-    for (int c : frictionless) expected[row++] = u[3 * c];
+    for (int c : frictionless) expected[row++] = sigma[c] * u[3 * c];
     for (int c : frictional) {
         expected.segment<3>(row) << u[3 * c], pb.mu[c] * u[3 * c + 1], pb.mu[c] * u[3 * c + 2];
+        expected.segment<3>(row) *= sigma[c];
         row += 3;
     }
-    expect(maxDiff(slack, expected) < tol, "cone program: slacks are the bilateral rows and S_c u_c");
+    expect(maxDiff(slack, expected) < tol, "cone program: slacks are the bilateral rows and sigma_c S_c u_c");
 
-    const ffclib::Solution s = ffclib::solutionFromConeProgram(pb, x, z);
+    const ffclib::Solution s = ffclib::solutionFromConeProgram(pb, cp, x, z);
     expect(maxDiff(s.v, v) < tol && maxDiff(s.r, r) < tol && maxDiff(s.lambda, lambda) < tol, "cone program: the solution from x and z");
+
+    // The dual program in y = (x, z): its zero rows are the stationarity, its cone rows z_K, its objective
+    // 1/2 x'Px + b'z; the solution is read from its variables.
+    const ffclib::ConeProgram dual = ffclib::dualProgram(cp);
+    const int n = nv + npi, cones = rows - nb;
+    expect(dual.P.cols() == n + rows && dual.A.rows() == n + cones && dual.dims.zero == n && dual.dims.nonneg == cp.dims.nonneg && dual.dims.soc == cp.dims.soc, "dual program: sizes");
+    ffclib::Vector y(n + rows);
+    y << x, z;
+    const ffclib::Vector dualSlack = dual.b - dual.A * y;
+    expect(maxDiff(dualSlack.head(n), -stationarity) < tol && maxDiff(dualSlack.tail(cones), z.tail(cones)) < tol, "dual program: rows are the stationarity and z_K");
+    const ffclib::CSC dualP = dual.P.selfadjointView<Eigen::Upper>();
+    const double objective = 0.5 * x.dot(P * x) + cp.b.dot(z), dualObjective = 0.5 * y.dot(dualP * y) + dual.q.dot(y);
+    expect(std::abs(objective - dualObjective) < tol * (1 + std::abs(objective)), "dual program: objective 1/2 x'Px + b'z");
+    const ffclib::Solution sd = ffclib::solutionFromConeProgram(pb, cp, ffclib::ConicForm::Dual, y, ffclib::Vector());
+    expect(maxDiff(sd.v, v) < tol && maxDiff(sd.r, r) < tol && maxDiff(sd.lambda, lambda) < tol, "dual program: the solution from its variables");
+
+    // The reduced dual in y = (v, lambda, t): its zero rows are the balance, its cone rows t = z_K.
+    const ffclib::ConeProgram reduced = ffclib::reducedDualProgram(pb, cp);
+    expect(reduced.P.cols() == nv + nb + cones && reduced.A.rows() == nv + cones && reduced.dims.zero == nv, "reduced dual program: sizes");
+    ffclib::Vector yr(nv + nb + cones);
+    yr << v, lambda, z.tail(cones);
+    const ffclib::Vector reducedSlack = reduced.b - reduced.A * yr;
+    expect(maxDiff(reducedSlack.head(nv), -balance) < tol && maxDiff(reducedSlack.tail(cones), z.tail(cones)) < tol, "reduced dual program: rows are the balance and t");
+    const ffclib::Solution sr = ffclib::solutionFromConeProgram(pb, cp, ffclib::ConicForm::ReducedDual, yr, ffclib::Vector());
+    expect(maxDiff(sr.v, v) < tol && maxDiff(sr.r, r) < tol && maxDiff(sr.lambda, lambda) < tol, "reduced dual program: the solution from its variables");
 }
 
 using SolverFunction = ffclib::Result (*)(const ffclib::Problem&, const ffclib::ConicSettings&);
 
-void testSolver(const std::string& name, SolverFunction solve) {
+void testSolver(const std::string& name, SolverFunction solve, ffclib::ConicForm form) {
     ffclib::ConicSettings settings;
+    settings.form = form;
     settings.atol = settings.rtol = 1e-9;
     // With data of order one the balance and the bilateral rows (the stationarity and the zero rows of the cone
     // program) meet the native tolerance; the contact error falls only with the square root of the gap: on the
-    // random problem the interior point methods reach 3e-6 to 4e-6 at native 1e-9 (SCS 1e-14), on the point mass
-    // the percussions agree to 1e-6.
-    const double feasibility = settings.atol, pointMassAccuracy = 1e-6, randomAccuracy = 1e-5;
+    // random problem the interior point methods reach 2e-6 to 2e-5 at native 1e-9 (ConicXX 2e-6, Clarabel 4e-6,
+    // QOCO 2e-5; SCS 3e-14), on the point mass the percussions agree to 1e-6.
+    const double feasibility = settings.atol, pointMassAccuracy = 1e-6, randomAccuracy = 3e-5;
 
     // Convexified law of the sliding point mass: r = (1.6, -0.8, 0), lambda = 0.2, v = (0.6, 0, 0.3, 0.1).
     ffclib::Result res = solve(test::pointMass(test::kSliding), settings);
@@ -109,10 +146,29 @@ void testSolver(const std::string& name, SolverFunction solve) {
     expect(res.converged && res.errors.balance < feasibility && res.errors.bilateral < feasibility && res.errors.convexified < randomAccuracy, name + ": random problem, " + res.status);
 }
 
+#ifdef FFCLIB_WITH_CUOPT
+// cuOpt returns no duals with quadratic constraints, so it rejects the velocity form, where the percussions are duals
+// (no GPU needed: the check comes first).
+void testCuoptRejectsPrimal() {
+    ffclib::ConicSettings settings;
+    settings.form = ffclib::ConicForm::Primal;
+    bool rejected = false;
+    try {
+        ffclib::cuopt(test::pointMass(test::kSliding), settings);
+    } catch (const std::invalid_argument&) {
+        rejected = true;
+    }
+    expect(rejected, "cuopt: the primal (velocity form) is rejected");
+}
+#endif
+
 }  // namespace
 
 int main() {
     testConeProgram();
+#ifdef FFCLIB_WITH_CUOPT
+    testCuoptRejectsPrimal();
+#endif
     const std::vector<std::pair<std::string, SolverFunction>> solvers = {
 #ifdef FFCLIB_WITH_CLARABEL
         {"clarabel", &ffclib::clarabel},
@@ -130,6 +186,10 @@ int main() {
         {"cuopt", &ffclib::cuopt},
 #endif
     };
-    for (const auto& [name, solve] : solvers) testSolver(name, solve);
+    for (const auto& [name, solve] : solvers) {
+        if (name != "cuopt") testSolver(name, solve, ffclib::ConicForm::Primal);
+        testSolver(name + " (dual program)", solve, ffclib::ConicForm::Dual);
+        testSolver(name + " (reduced dual program)", solve, ffclib::ConicForm::ReducedDual);
+    }
     return test::finish("test_conic");
 }

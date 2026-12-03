@@ -22,8 +22,8 @@ namespace {
 
 using test::expect;
 
-bool same(const ffclib::SparseMatrix& A, const ffclib::SparseMatrix& B) {
-    return A.rows() == B.rows() && A.cols() == B.cols() && ffclib::SparseMatrix(A - B).norm() == 0;
+bool same(const ffclib::CSC& A, const ffclib::CSC& B) {
+    return A.rows() == B.rows() && A.cols() == B.cols() && ffclib::CSC(A - B).norm() == 0;
 }
 bool same(const ffclib::Vector& a, const ffclib::Vector& b) {
     return a.size() == b.size() && (a - b).cwiseAbs().sum() == 0;
@@ -35,11 +35,11 @@ bool same(const ffclib::Solution& a, const ffclib::Solution& b) {
     return same(a.v, b.v) && same(a.r, b.r) && same(a.lambda, b.lambda);
 }
 
-ffclib::SparseMatrix fromFclib(const fclib_matrix& m) {
+ffclib::CSC fromFclib(const fclib_matrix& m) {
     std::vector<Eigen::Triplet<double>> t;
     for (int j = 0; j < m.n; ++j)
         for (int k = m.p[j]; k < m.p[j + 1]; ++k) t.emplace_back(m.i[k], j, m.x[k]);
-    ffclib::SparseMatrix A(m.m, m.n);
+    ffclib::CSC A(m.m, m.n);
     A.setFromTriplets(t.begin(), t.end());
     return A;
 }
@@ -100,7 +100,7 @@ void testFclib(const std::string& dir) {
         std::vector<int> p, i;
         std::vector<double> x;
         fclib_matrix m{};
-        explicit Columns(const ffclib::SparseMatrix& A)
+        explicit Columns(const ffclib::CSC& A)
             : p(A.outerIndexPtr(), A.outerIndexPtr() + A.cols() + 1), i(A.innerIndexPtr(), A.innerIndexPtr() + A.nonZeros()), x(A.valuePtr(), A.valuePtr() + A.nonZeros()) {
             m = {static_cast<int>(A.nonZeros()), static_cast<int>(A.rows()), static_cast<int>(A.cols()), p.data(), i.data(), x.data(), -1, nullptr};
         }
@@ -121,7 +121,7 @@ void testFclib(const std::string& dir) {
     expect(fclib_write_solution(&sol, theirs.c_str()) == 1, "fclib writes a solution");
     const ffclib::Record back = ffclib::read(theirs);
     ffclib::Problem rigid = pb;
-    rigid.C = ffclib::SparseMatrix(pb.nb(), pb.nb());
+    rigid.C = ffclib::CSC(pb.nb(), pb.nb());
     expect(same(rigid, back.problem), "we read fclib's problem");
     expect(back.solution && same(*rec.solution, *back.solution) && back.guesses.empty(), "we read fclib's solution");
 }

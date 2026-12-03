@@ -59,13 +59,13 @@ if(FFCLIB_WITH_QOCO)
     target_compile_definitions(ffclib PUBLIC FFCLIB_WITH_QOCO)
 endif()
 
-# ConicXX (C++, Eigen), the commit that CardilloCxx uses.
+# ConicXX (C++, Eigen).
 if(FFCLIB_WITH_CONICXX)
     set(CONICXX_BUILD_TESTS OFF)
     set(CONICXX_BUILD_EXAMPLES OFF)
     set(CONICXX_BUILD_BENCHMARKS OFF)
     set(CONICXX_INSTALL OFF)
-    FetchContent_Declare(conicxx GIT_REPOSITORY https://github.com/ConicXX/ConicXX.git GIT_TAG 05b3b42a3a75eae79b90d034f0f02020a8ffdddb ${_ffclib_exclude})
+    FetchContent_Declare(conicxx GIT_REPOSITORY https://github.com/ConicXX/ConicXX.git GIT_TAG bba8063b964fb2c7e97986520aa3336901634f07 ${_ffclib_exclude})
     FetchContent_MakeAvailable(conicxx)
     target_sources(ffclib PRIVATE src/ffclib/solver/conic/conicxx.cpp)
     target_link_libraries(ffclib PRIVATE conicxx::conicxx)

@@ -9,6 +9,8 @@ Optional dependencies, fetched or found at build time and linked into ffclib whe
   QOCO        BSD 3-Clause License    https://github.com/qoco-org/qoco
   ConicXX     GNU GPL v3.0            https://github.com/ConicXX/ConicXX
   NVIDIA cuOpt  Apache License 2.0    https://github.com/NVIDIA/cuopt
+  METIS       Apache License 2.0      https://github.com/KarypisLab/METIS
+  GKlib       Apache License 2.0      https://github.com/KarypisLab/GKlib (fetched with METIS)
 Building with ConicXX (FFCLIB_WITH_CONICXX) makes the resulting binaries a combined work under the GNU GPL v3.0.
 
 The tests compile fclib (Apache License 2.0, https://github.com/FrictionalContactLibrary/fclib).

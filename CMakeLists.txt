@@ -22,14 +22,15 @@ option(FFCLIB_WITH_SCS "Conic solver SCS (fetched)" ON)
 option(FFCLIB_WITH_QOCO "Conic solver QOCO (fetched)" ON)
 option(FFCLIB_WITH_CONICXX "Conic solver ConicXX (fetched)" ON)
 option(FFCLIB_WITH_CUOPT "Conic solver NVIDIA cuOpt (GPU; an installed cuOpt >= 26.10.1, e.g. pip libcuopt-mathopt-cu12)" OFF)
+option(FFCLIB_WITH_METIS "METIS ordering (an installed METIS 5, otherwise fetched with GKlib)" OFF)
 option(FFCLIB_INSTALL "Install the library and its CMake package" ${PROJECT_IS_TOP_LEVEL})
-set(_ffclib_conic OFF)
-if(FFCLIB_WITH_CLARABEL OR FFCLIB_WITH_SCS OR FFCLIB_WITH_QOCO OR FFCLIB_WITH_CONICXX OR FFCLIB_WITH_CUOPT)
-    set(_ffclib_conic ON)
+set(_ffclib_linked OFF)
+if(FFCLIB_WITH_CLARABEL OR FFCLIB_WITH_SCS OR FFCLIB_WITH_QOCO OR FFCLIB_WITH_CONICXX OR FFCLIB_WITH_CUOPT OR FFCLIB_WITH_METIS)
+    set(_ffclib_linked ON)
 endif()
-# A static ffclib would hand the solvers' libraries on to its users, which the CMake package cannot carry.
-if(FFCLIB_INSTALL AND _ffclib_conic AND NOT FFCLIB_SHARED)
-    message(FATAL_ERROR "ffclib: installing it with conic solvers needs FFCLIB_SHARED=ON")
+# A static ffclib would hand the solvers' and METIS's libraries on to its users, which the CMake package cannot carry.
+if(FFCLIB_INSTALL AND _ffclib_linked AND NOT FFCLIB_SHARED)
+    message(FATAL_ERROR "ffclib: installing it with conic solvers or METIS needs FFCLIB_SHARED=ON")
 endif()
 
 include(FetchContent)
@@ -57,7 +58,17 @@ if(FFCLIB_SHARED)
 else()
     set(_ffclib_type STATIC)
 endif()
-add_library(ffclib ${_ffclib_type} src/ffclib/problem.cpp src/ffclib/io.cpp src/ffclib/error.cpp src/ffclib/solver/gauss_seidel.cpp src/ffclib/solver/conic/cone_program.cpp)
+add_library(ffclib ${_ffclib_type}
+    src/ffclib/problem.cpp
+    src/ffclib/io.cpp
+    src/ffclib/error.cpp
+    src/ffclib/ordering.cpp
+    src/ffclib/schur.cpp
+    src/ffclib/solver/gauss_seidel.cpp
+    src/ffclib/solver/schur_gauss_seidel.cpp
+    src/ffclib/solver/local.cpp
+    src/ffclib/solver/conic/cone_program.cpp
+)
 add_library(ffclib::ffclib ALIAS ffclib)
 if(FFCLIB_SHARED)
     # The installed library finds SCS's next to itself and cuOpt's where it was linked.
@@ -73,6 +84,9 @@ set_target_properties(ffclib PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(ffclib PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src> $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 target_link_libraries(ffclib PUBLIC Eigen3::Eigen PRIVATE hdf5::hdf5)
 target_compile_options(ffclib PRIVATE ${FFCLIB_WARNINGS})
+if(FFCLIB_WITH_METIS)
+    include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/Metis.cmake")
+endif()
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/ConicSolvers.cmake")
 
 if(FFCLIB_BUILD_TESTS)
@@ -87,7 +101,7 @@ if(FFCLIB_BUILD_TESTS)
     target_include_directories(ffclib_test_fclib SYSTEM PUBLIC "${fclib_SOURCE_DIR}/src")
     target_link_libraries(ffclib_test_fclib PUBLIC hdf5::hdf5 hdf5::hdf5_hl)
 
-    foreach(_test test_io test_error test_gauss_seidel test_conic)
+    foreach(_test test_io test_error test_ordering test_gauss_seidel test_schur_gauss_seidel test_local test_conic)
         add_executable(${_test} tests/${_test}.cpp)
         target_link_libraries(${_test} PRIVATE ffclib::ffclib)
         target_compile_options(${_test} PRIVATE ${FFCLIB_WARNINGS})

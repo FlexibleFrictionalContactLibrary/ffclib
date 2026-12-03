@@ -22,8 +22,8 @@ void check(const Problem& pb) {
     require(pb.f.size() == nv, "f must have nv entries");
     require(pb.w.size() == 3 * nc, "w must have 3 nc entries");
     require((pb.mu.array() >= 0).all(), "mu must be nonnegative");
-    const SparseMatrix Ct = pb.C.transpose();
-    require(SparseMatrix(pb.C - Ct).norm() == 0, "C must be symmetric (both triangles stored)");
+    const CSC Ct = pb.C.transpose();
+    require(CSC(pb.C - Ct).norm() == 0, "C must be symmetric (both triangles stored)");
 }
 
 Vector velocity(const Problem& pb, const Vector& r, const Vector& lambda) {
@@ -33,10 +33,10 @@ Vector velocity(const Problem& pb, const Vector& r, const Vector& lambda) {
     return MassInverse(pb.M)(force);
 }
 
-MassInverse::MassInverse(const SparseMatrix& M) {
+MassInverse::MassInverse(const CSC& M) {
     if (M.rows() != M.cols()) throw std::invalid_argument("ffclib: M must be square");
     for (Eigen::Index j = 0; j < M.outerSize() && m_diagonal; ++j)
-        for (SparseMatrix::InnerIterator it(M, j); it; ++it)
+        for (CSC::InnerIterator it(M, j); it; ++it)
             if (it.row() != j && it.value() != 0) m_diagonal = false;
     if (m_diagonal) {
         const Vector d = M.diagonal();
@@ -53,7 +53,7 @@ Vector MassInverse::operator()(const Vector& x) const {
     return m_ldlt.solve(x);
 }
 
-SparseMatrix MassInverse::operator()(const SparseMatrix& X) const {
+CSC MassInverse::operator()(const CSC& X) const {
     if (m_diagonal) return m_inverse_diagonal.asDiagonal() * X;
     return m_ldlt.solve(X);
 }

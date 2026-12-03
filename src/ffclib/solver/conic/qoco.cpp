@@ -12,7 +12,7 @@ extern "C" {
 namespace ffclib {
 
 // The matrices are handed to QOCO without conversion: QOCO is built with its default types.
-static_assert(std::is_same_v<QOCOInt, SparseMatrix::StorageIndex>, "QOCO's index type must match SparseMatrix");
+static_assert(std::is_same_v<QOCOInt, CSC::StorageIndex>, "QOCO's index type must match CSC");
 static_assert(std::is_same_v<QOCOFloat, double>, "QOCO's float type must be double");
 
 namespace {
@@ -37,10 +37,13 @@ const char* statusName(QOCOInt exit) {
 // QOCO solves min 1/2 x'Px + c'x s.t. Ax = b (the zero rows of the cone program), Gx <=_K h (the other rows,
 // h - Gx = s in K), with the duals (y, z) of these rows: Px + c + A'y + G'z = 0, the duals of the cone program.
 Result qoco(const Problem& pb, const ConicSettings& st) {
+    const Vector rho = contactRho(pb);  // the error's weights, not part of the solve
     const auto start = std::chrono::steady_clock::now();
-    const ConeProgram cp = coneProgram(pb);
+    const ConeProgram primal = coneProgram(pb, rho);
+    const ConeProgram dual = st.form == ConicForm::Dual ? dualProgram(primal) : st.form == ConicForm::ReducedDual ? reducedDualProgram(pb, primal) : ConeProgram{};
+    const ConeProgram& cp = st.form == ConicForm::Primal ? primal : dual;
     const QOCOInt n = static_cast<QOCOInt>(cp.A.cols()), p = cp.dims.zero, m = static_cast<QOCOInt>(cp.A.rows()) - p;
-    SparseMatrix P = cp.P, A = cp.A.topRows(p), G = cp.A.bottomRows(m);
+    CSC P = cp.P, A = cp.A.topRows(p), G = cp.A.bottomRows(m);
     P.makeCompressed();
     A.makeCompressed();
     G.makeCompressed();
@@ -77,8 +80,8 @@ Result qoco(const Problem& pb, const ConicSettings& st) {
         qoco_cleanup(solver);
     }
     res.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-    res.solution = solutionFromConeProgram(pb, x, z);
-    res.errors = errors(pb, res.solution);
+    res.solution = solutionFromConeProgram(pb, primal, st.form, x, z);
+    res.errors = errors(pb, res.solution, rho);
     return res;
 }
 

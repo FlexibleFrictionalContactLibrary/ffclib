@@ -105,8 +105,8 @@ void writeString(hid_t loc, const char* name, const std::string& value) {
     require(H5Dwrite(ds, type, H5S_ALL, H5S_ALL, H5P_DEFAULT, value.c_str()), name);
 }
 // Compressed columns (nz = -1).
-void writeMatrix(hid_t loc, const char* name, const SparseMatrix& A) {
-    SparseMatrix B = A;
+void writeMatrix(hid_t loc, const char* name, const CSC& A) {
+    CSC B = A;
     B.makeCompressed();
     Hid g = createGroup(loc, name);
     writeInt(g, "nzmax", static_cast<int>(B.nonZeros()));
@@ -175,7 +175,7 @@ std::string readString(hid_t loc, const std::string& name) {
 }
 
 // All three storage schemes of fclib; duplicate triplets are summed, as in CSparse.
-SparseMatrix readMatrix(hid_t loc, const std::string& name) {
+CSC readMatrix(hid_t loc, const std::string& name) {
     Hid g = openGroup(loc, name);
     const std::int64_t m = readInt(g, "m"), n = readInt(g, "n"), nz = readInt(g, "nz");
     const auto p = readInts(g, "p");
@@ -202,7 +202,7 @@ SparseMatrix readMatrix(hid_t loc, const std::string& name) {
     } else {
         fail(name + ": unknown storage nz = " + std::to_string(nz));
     }
-    SparseMatrix A(static_cast<Eigen::Index>(m), static_cast<Eigen::Index>(n));
+    CSC A(static_cast<Eigen::Index>(m), static_cast<Eigen::Index>(n));
     A.setFromTriplets(t.begin(), t.end());
     A.makeCompressed();
     return A;
@@ -231,12 +231,12 @@ Record read(const std::string& path) {
     Problem& pb = rec.problem;
     pb.M = readMatrix(g, "M");
     pb.H = readMatrix(g, "H");
-    pb.G = exists(g, "G") ? readMatrix(g, "G") : SparseMatrix(pb.M.rows(), 0);
+    pb.G = exists(g, "G") ? readMatrix(g, "G") : CSC(pb.M.rows(), 0);
     pb.f = readVector(g, "vectors/f");
     pb.w = readVector(g, "vectors/w");
     pb.mu = readVector(g, "vectors/mu");
     pb.b = exists(g, "vectors/b") ? readVector(g, "vectors/b") : Vector();
-    pb.C = exists(g, "C") ? readMatrix(g, "C") : SparseMatrix(pb.b.size(), pb.b.size());
+    pb.C = exists(g, "C") ? readMatrix(g, "C") : CSC(pb.b.size(), pb.b.size());
     try {
         check(pb);
     } catch (const std::invalid_argument& e) {

@@ -7,8 +7,13 @@
 namespace ffclib {
 
 Result conicxx(const Problem& pb, const ConicSettings& st) {
+    const Vector rho = contactRho(pb);  // the error's weights, not part of the solve
     const auto start = std::chrono::steady_clock::now();
-    const ConeProgram cp = coneProgram(pb);
+    const ConeProgram primal = coneProgram(pb, rho);
+    const ConeProgram dual = st.form == ConicForm::Dual          ? dualProgram(primal)
+                             : st.form == ConicForm::ReducedDual ? reducedDualProgram(pb, primal)
+                                                                 : ConeProgram{};
+    const ConeProgram& cp = st.form == ConicForm::Primal ? primal : dual;
     conicxx::Settings settings;
     settings.verbose = st.verbose ? 1 : 0;
     if (st.atol > 0) settings.tol_gap_abs = st.atol;
@@ -34,8 +39,8 @@ Result conicxx(const Problem& pb, const ConicSettings& st) {
         z = sol.z;
     }
     res.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-    res.solution = solutionFromConeProgram(pb, x, z);
-    res.errors = errors(pb, res.solution);
+    res.solution = solutionFromConeProgram(pb, primal, st.form, x, z);
+    res.errors = errors(pb, res.solution, rho);
     return res;
 }
 

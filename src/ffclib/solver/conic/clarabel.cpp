@@ -39,8 +39,13 @@ const char* statusName(clarabel::SolverStatus status) {
 }  // namespace
 
 Result clarabel(const Problem& pb, const ConicSettings& st) {
+    const Vector rho = contactRho(pb);  // the error's weights, not part of the solve
     const auto start = std::chrono::steady_clock::now();
-    const ConeProgram cp = coneProgram(pb);
+    const ConeProgram primal = coneProgram(pb, rho);
+    const ConeProgram dual = st.form == ConicForm::Dual          ? dualProgram(primal)
+                             : st.form == ConicForm::ReducedDual ? reducedDualProgram(pb, primal)
+                                                                 : ConeProgram{};
+    const ConeProgram& cp = st.form == ConicForm::Primal ? primal : dual;
     std::vector<clarabel::SupportedConeT<double>> cones;
     if (cp.dims.zero > 0) cones.push_back(clarabel::ZeroConeT<double>(static_cast<std::uintptr_t>(cp.dims.zero)));
     if (cp.dims.nonneg > 0) cones.push_back(clarabel::NonnegativeConeT<double>(static_cast<std::uintptr_t>(cp.dims.nonneg)));
@@ -63,8 +68,8 @@ Result clarabel(const Problem& pb, const ConicSettings& st) {
     res.converged = sol.status == clarabel::SolverStatus::Solved;
     res.status = statusName(sol.status);
     res.iterations = static_cast<int>(sol.iterations);
-    res.solution = solutionFromConeProgram(pb, sol.x, sol.z);
-    res.errors = errors(pb, res.solution);
+    res.solution = solutionFromConeProgram(pb, primal, st.form, sol.x, sol.z);
+    res.errors = errors(pb, res.solution, rho);
     return res;
 }
 

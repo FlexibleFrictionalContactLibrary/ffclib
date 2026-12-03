@@ -117,4 +117,59 @@ inline ffclib::Problem feasibleProblem() {
     return pb;
 }
 
+// n point masses (m = 1, dofs 3i..3i+2) on the ground (N = e_z, T = e_x, e_y, mu = 0.3), joined by stiff springs:
+// three compliant rows per neighbour pair on the relative velocity, C = compliance I, b = 0. f: gravity on every
+// mass and a lateral push on the first.
+inline ffclib::Problem stiffChain(int n, double compliance) {
+    ffclib::Problem pb;
+    const int nv = 3 * n, nb = 3 * (n - 1);
+    std::vector<Eigen::Triplet<double>> t;
+    pb.M.resize(nv, nv);
+    for (int i = 0; i < nv; ++i) t.emplace_back(i, i, 1.0);
+    pb.M.setFromTriplets(t.begin(), t.end());
+    t.clear();
+    pb.H.resize(nv, 3 * n);
+    for (int i = 0; i < n; ++i) {
+        t.emplace_back(3 * i + 2, 3 * i, 1.0);
+        t.emplace_back(3 * i, 3 * i + 1, 1.0);
+        t.emplace_back(3 * i + 1, 3 * i + 2, 1.0);
+    }
+    pb.H.setFromTriplets(t.begin(), t.end());
+    t.clear();
+    pb.G.resize(nv, nb);
+    for (int i = 0; i + 1 < n; ++i)
+        for (int j = 0; j < 3; ++j) {
+            t.emplace_back(3 * i + j, 3 * i + j, -1.0);
+            t.emplace_back(3 * (i + 1) + j, 3 * i + j, 1.0);
+        }
+    pb.G.setFromTriplets(t.begin(), t.end());
+    t.clear();
+    pb.C.resize(nb, nb);
+    for (int k = 0; k < nb; ++k) t.emplace_back(k, k, compliance);
+    pb.C.setFromTriplets(t.begin(), t.end());
+    pb.f = ffclib::Vector::Zero(nv);
+    for (int i = 0; i < n; ++i) pb.f[3 * i + 2] = -0.1;
+    pb.f[0] = 0.5;
+    pb.w = ffclib::Vector::Zero(3 * n);
+    pb.b = ffclib::Vector::Zero(nb);
+    pb.mu = ffclib::Vector::Constant(n, 0.3);
+    return pb;
+}
+
+// stiffChain(n, compliance) with a mixed contact state: random lateral pushes on every mass, a few masses
+// lifted (take-off), random friction coefficients in [0.1, 1], so that sticking, sliding and separating contacts
+// occur together.
+inline ffclib::Problem mixedChain(int n, double compliance, unsigned seed) {
+    ffclib::Problem pb = stiffChain(n, compliance);
+    std::mt19937 gen(seed);
+    std::uniform_real_distribution<double> u(-1, 1);
+    for (int i = 0; i < n; ++i) {
+        pb.f[3 * i] = 0.2 * u(gen);
+        pb.f[3 * i + 1] = 0.2 * u(gen);
+        pb.f[3 * i + 2] = i % 7 == 3 ? 0.4 : -0.1 + 0.05 * u(gen);
+        pb.mu[i] = 0.55 + 0.45 * u(gen);
+    }
+    return pb;
+}
+
 }  // namespace test
