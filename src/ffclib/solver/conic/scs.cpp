@@ -8,12 +8,16 @@
 namespace ffclib {
 
 // The matrices are handed to SCS without conversion: SCS is built with its default types (DLONG and SFLOAT off).
-static_assert(std::is_same_v<scs_int, SparseMatrix::StorageIndex>, "SCS's index type must match SparseMatrix");
+static_assert(std::is_same_v<scs_int, CSC::StorageIndex>, "SCS's index type must match CSC");
 static_assert(std::is_same_v<scs_float, double>, "SCS's float type must be double");
 
 Result scs(const Problem& pb, const ConicSettings& st) {
+    const Vector rho = contactRho(pb);  // the error's weights, not part of the solve
     const auto start = std::chrono::steady_clock::now();
-    ConeProgram cp = coneProgram(pb);
+    const ConeProgram primal = coneProgram(pb, rho);
+    ConeProgram cp = st.form == ConicForm::Dual          ? dualProgram(primal)  // SCS takes non-const pointers
+                     : st.form == ConicForm::ReducedDual ? reducedDualProgram(pb, primal)
+                                                         : primal;
     const scs_int n = static_cast<scs_int>(cp.A.cols()), m = static_cast<scs_int>(cp.A.rows());
     ScsMatrix A{cp.A.valuePtr(), cp.A.innerIndexPtr(), cp.A.outerIndexPtr(), m, n};
     ScsMatrix P{cp.P.valuePtr(), cp.P.innerIndexPtr(), cp.P.outerIndexPtr(), n, n};
@@ -43,8 +47,8 @@ Result scs(const Problem& pb, const ConicSettings& st) {
     res.converged = flag == SCS_SOLVED;
     res.status = info.status;
     res.iterations = static_cast<int>(info.iter);
-    res.solution = solutionFromConeProgram(pb, x, y);
-    res.errors = errors(pb, res.solution);
+    res.solution = solutionFromConeProgram(pb, primal, st.form, x, y);
+    res.errors = errors(pb, res.solution, rho);
     return res;
 }
 

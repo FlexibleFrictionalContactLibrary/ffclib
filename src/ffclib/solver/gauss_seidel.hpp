@@ -29,6 +29,7 @@ struct GaussSeidelSettings {
     double rtol{0};     // relative tolerance; >= 0
     int max_sweeps{10000};
     double relaxation{1};  // omega: 1 Gauss-Seidel, between 1 and 2 over-relaxation (SOR)
+    bool nesterov{true};   // Nesterov's extrapolation of (r, lambda, v) between the sweeps (nesterov.hpp)
 };
 
 // Starts from the percussions of `guess` (its velocity is not used) or from zero. Throws

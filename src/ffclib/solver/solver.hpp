@@ -18,7 +18,8 @@ struct Result {
     std::string status;     // the solver's own description of the outcome
     int iterations{0};      // the solver's iterations (Gauss-Seidel: sweeps)
     Errors errors;          // errors(problem, solution)
-    double seconds{0};      // wall time of the solve, setup included
+    double seconds{0};      // wall time of the solve, setup included; without the error's weights rho_c
+                            // (contactRho()) unless the solver uses them itself, and without the errors
 };
 
 }  // namespace ffclib

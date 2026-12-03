@@ -11,11 +11,12 @@ contact geometry, time step, history) does not belong in it.
 
 - `src/ffclib/` – library, headers and sources side by side, included as `<ffclib/...>`: `problem` (Problem,
   Solution, check, MassInverse; sizes nv, nc, nb), `io` (read/write a Record), `error` (balance, bilateral, contact errors of a candidate),
-  `cone.hpp` (projection). `solver/`: `solver.hpp` (Law, Result), `gauss_seidel` (naive projected Gauss–Seidel/SOR),
+  `cone.hpp` (projection), `schur` (LDLᵀ of K, contact blocks), `ordering` (nested dissection, AMD, optional METIS).
+  `solver/`: `solver.hpp` (Law, Result), `schur_gauss_seidel` (the default solver), `gauss_seidel` (naive projected Gauss–Seidel/SOR),
   `conic/` (`cone_program` = convexified problem in the velocity form + ConicSettings; `clarabel`, `scs`, `qoco`,
   `conicxx`, `cuopt`, each behind `FFCLIB_WITH_<NAME>`: the CPU ones default ON at top level (user), cuOpt OFF; cuOpt
-  gets the force form directly). More solvers will follow.
-- `examples/solve.cpp` (target `ffclib_solve`) – read, solve with Gauss–Seidel, print both errors; the file a user reads first.
+  gets one of the two dual forms, dual or reduced dual, never the velocity form). More solvers will follow.
+- `examples/solve.cpp` (target `ffclib_solve`) – read, solve (default: Schur Gauss–Seidel), print the errors; the file a user reads first.
 - `tests/` – `test_io` (round trip, fclib both directions via fetched fclib, checks, corrupt files), `test_error`
   (closed forms, dense reference), `test_gauss_seidel` (closed forms, random feasible problem, limits), `test_conic`
   (cone program equations; each built conic solver on the point mass and the random feasible problem, cuOpt skipped
@@ -45,7 +46,7 @@ cmake --build build-solvers -j4
 cmake -S . -B build -DFETCHCONTENT_SOURCE_DIR_FCLIB=/home/jonas/Desktop/CardilloCxx-cfc/build/_deps/fclib-src \
       -DFFCLIB_WITH_CLARABEL=OFF -DFFCLIB_WITH_SCS=OFF -DFFCLIB_WITH_QOCO=OFF -DFFCLIB_WITH_CONICXX=OFF
 cmake --build build -j4
-ctest --test-dir build-solvers               # test_io, test_error, test_gauss_seidel, test_conic
+ctest --test-dir build-solvers               # test_io, test_error, test_ordering, test_gauss_seidel, test_schur_gauss_seidel, test_local, test_conic
 OMP_NUM_THREADS=1 build-solvers/ffclib_solve ../ffclib-library/Global/CardilloCxx/domino/domino_small_000500.cfc.h5 --solver clarabel
 ```
 

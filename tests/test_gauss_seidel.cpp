@@ -1,9 +1,11 @@
 // The Gauss-Seidel solver:
 //   1. the closed-form point mass and slider (test::pointMass) for both laws;
-//   2. a random feasible problem: the convexified law converges for omega = 1 and 1.5;
+//   2. a random feasible problem: the convexified law converges for omega = 1 and 1.5, with Nesterov's extrapolation
+//      (the default) and without it to the same velocity;
 //   3. a converged guess needs one sweep, the sweep limit stops, invalid settings throw.
 
 #include <cmath>
+#include <iostream>
 #include <stdexcept>
 #include <string>
 
@@ -59,6 +61,15 @@ void testRandom() {
         st.atol = 1e-14;
         st.rtol = 1e-8;
         expect(ffclib::gaussSeidel(pb, st).converged, "random problem, relative tolerance, omega = " + std::to_string(omega));
+
+        // Without Nesterov's extrapolation: the same velocity (unique for the convexified law).
+        st.atol = 1e-10;
+        st.rtol = 0;
+        st.nesterov = false;
+        const ffclib::Result plain = ffclib::gaussSeidel(pb, st);
+        std::cout << "random problem, omega = " << omega << ": " << res.iterations << " sweeps with Nesterov, " << plain.iterations << " without\n";
+        expect(plain.converged && plain.errors.convexified <= 10 * st.atol && (plain.solution.v - res.solution.v).lpNorm<Eigen::Infinity>() < 1e-7,
+               "random problem, without Nesterov, omega = " + std::to_string(omega));
     }
 }
 

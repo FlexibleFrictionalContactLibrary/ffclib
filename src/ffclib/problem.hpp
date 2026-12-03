@@ -16,18 +16,19 @@
 namespace ffclib {
 
 using Vector = Eigen::VectorXd;
-// Compressed columns with 32-bit indices, the index width of fclib's files.
-using SparseMatrix = Eigen::SparseMatrix<double, Eigen::ColMajor, int>;
+// Compressed columns and compressed rows with 32-bit indices, the index width of fclib's files.
+using CSC = Eigen::SparseMatrix<double, Eigen::ColMajor, int>;
+using CSR = Eigen::SparseMatrix<double, Eigen::RowMajor, int>;
 
 struct Problem {
-    SparseMatrix M;  // nv x nv
-    SparseMatrix H;  // nv x 3 nc, the columns (N, T1, T2) of each contact
-    SparseMatrix G;  // nv x nb
-    SparseMatrix C;  // nb x nb, both triangles stored; no entries: perfect constraints
-    Vector f;        // nv
-    Vector w;        // 3 nc
-    Vector b;        // nb
-    Vector mu;       // nc, friction coefficients (0: frictionless)
+    CSC M;      // nv x nv
+    CSC H;      // nv x 3 nc, the columns (N, T1, T2) of each contact
+    CSC G;      // nv x nb
+    CSC C;      // nb x nb, both triangles stored; no entries: perfect constraints
+    Vector f;   // nv
+    Vector w;   // 3 nc
+    Vector b;   // nb
+    Vector mu;  // nc, friction coefficients (0: frictionless)
 
     int nv() const { return static_cast<int>(M.rows()); }
     int nc() const { return static_cast<int>(mu.size()); }
@@ -52,14 +53,14 @@ Vector velocity(const Problem& pb, const Vector& r, const Vector& lambda);
 class MassInverse {
    public:
     // Throws std::invalid_argument unless M is positive definite.
-    explicit MassInverse(const SparseMatrix& M);
+    explicit MassInverse(const CSC& M);
     Vector operator()(const Vector& x) const;
-    SparseMatrix operator()(const SparseMatrix& X) const;
+    CSC operator()(const CSC& X) const;
 
    private:
     bool m_diagonal{true};
     Vector m_inverse_diagonal;  // if M is diagonal
-    Eigen::SimplicialLDLT<SparseMatrix> m_ldlt;
+    Eigen::SimplicialLDLT<CSC> m_ldlt;
 };
 
 }  // namespace ffclib

@@ -5,16 +5,19 @@
 
 namespace ffclib {
 
-// The convexified law with NVIDIA cuOpt's barrier method (GPU). cuOpt returns no duals for problems with
-// quadratic constraints, so it gets the force form, the dual of coneProgram(pb), with the percussions as
-// variables, r_c = S_c t_c, S_c = diag(1, mu_c, mu_c):
-//
-//   min 1/2 v'Mv + 1/2 lambda'C lambda + b'lambda + sum_c (S_c w_c)'t_c
-//   s.t. M v - G lambda - sum_c H_c S_c t_c = f,   t_c in SOC(3) (without friction: t_c = r_N,c >= 0)
+// The convexified law with NVIDIA cuOpt's barrier method (GPU). cuOpt has no cone type: a second-order cone is a
+// quadratic constraint sum_{i >= 1} s_i^2 - s_0^2 <= 0 with s_0 >= 0, and for problems with quadratic constraints cuOpt
+// returns no dual values. The percussions must therefore be variables: cuOpt gets one of the two dual forms,
+// chosen by ConicSettings::form, ConicForm::Dual (dualProgram(coneProgram(pb, rho)), the default) or
+// ConicForm::ReducedDual (reducedDualProgram(pb, coneProgram(pb, rho)), without the copies pi of the compliant
+// multipliers). ConicForm::Primal, the velocity form, has the percussions as duals and throws std::invalid_argument.
+// Any cone program maps to cuOpt as: zero rows as equalities, one slack variable s_i per cone row
+// (A_i y + s_i = b_i), s >= 0 on the nonnegative rows, each second-order cone as above, and the objective
+// 1/2 y'Py + q'y as cuOpt's y'Qy + c'y with Q = P / 2.
 //
 // Contacts that act on no velocity are left out (r_c = 0). Built with FFCLIB_WITH_CUOPT (cuOpt >= 26.10.1).
 // Result::converged: cuOpt's termination status OPTIMAL. Without a solution (e.g. no usable NVIDIA GPU),
 // Result::status says why and the percussions are zero.
-Result cuopt(const Problem& pb, const ConicSettings& settings = {});
+Result cuopt(const Problem& pb, const ConicSettings& settings = ConicSettings{ConicForm::Dual});
 
 }  // namespace ffclib

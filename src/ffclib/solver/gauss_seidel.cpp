@@ -3,23 +3,15 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
-#include <limits>
 #include <stdexcept>
 
 #include <Eigen/Eigenvalues>
 
 #include <ffclib/cone.hpp>
+#include <ffclib/error.hpp>
+#include <ffclib/solver/nesterov.hpp>
 
 namespace ffclib {
-
-namespace {
-
-// Maximum that keeps NaN (std::max may drop it).
-double nanMax(double a, double b) {
-    return std::isnan(a) || std::isnan(b) ? std::numeric_limits<double>::quiet_NaN() : std::max(a, b);
-}
-
-}  // namespace
 
 Result gaussSeidel(const Problem& pb, const GaussSeidelSettings& st, const Solution* guess) {
     const auto start = std::chrono::steady_clock::now();
@@ -28,7 +20,7 @@ Result gaussSeidel(const Problem& pb, const GaussSeidelSettings& st, const Solut
     if (guess && (guess->r.size() != 3 * nc || guess->lambda.size() != nb)) throw std::invalid_argument("ffclib Gauss-Seidel: the guess does not match the problem");
 
     const MassInverse Minv(pb.M);
-    const SparseMatrix MinvH = Minv(pb.H), MinvG = Minv(pb.G);
+    const CSC MinvH = Minv(pb.H), MinvG = Minv(pb.G);
     // Diagonal entries of the Delassus matrix of the bilateral rows, G_k^T M^-1 G_k + C_kk.
     Vector rowDiagonal(nb);
     for (int k = 0; k < nb; ++k) rowDiagonal[k] = pb.G.col(k).dot(MinvG.col(k)) + pb.C.coeff(k, k);
@@ -43,23 +35,38 @@ Result gaussSeidel(const Problem& pb, const GaussSeidelSettings& st, const Solut
         if (eig.eigenvalues()[2] > 0) rho[c] = 1 / eig.eigenvalues()[2];
     }
 
+    // v = M^-1 (f + H r + G lambda), with the factorization above (velocity() would factorize M again).
+    auto velocityOf = [&](const Vector& r, const Vector& lambda) {
+        Vector force = pb.f;
+        force.noalias() += pb.H * r;
+        force.noalias() += pb.G * lambda;
+        return Minv(force);
+    };
+
     Result res;
     Solution& s = res.solution;
     s.r = guess ? guess->r : Vector::Zero(3 * nc);
     s.lambda = guess ? guess->lambda : Vector::Zero(nb);
-    Vector v = velocity(pb, s.r, s.lambda);
+    Vector v = velocityOf(s.r, s.lambda);
 
-    // Largest error of the sweep, relative to its tolerance (<= 1: converged).
     auto relative = [&](double error, double scale) { return error / (st.atol + st.rtol * scale); };
+    Nesterov nesterov(st.nesterov, {&s.r, &s.lambda}, {&v});
     int sweep = 0;
     res.status = "sweep limit";
     while (sweep < st.max_sweeps) {
-        double worst = 0;
+        nesterov.beforeSweep();
+        // Largest error of the sweep relative to its tolerance (<= 1: converged), and absolute (velocity units) for
+        // Nesterov's restart: the relative one saturates at 1 / rtol where an error is as large as its scale.
+        double worst = 0, largest = 0;
+        auto note = [&](double error, double scale) {
+            worst = nanMax(worst, relative(error, scale));
+            largest = nanMax(largest, error);
+        };
         for (int k = 0; k < nb; ++k) {
             if (!(rowDiagonal[k] > 0)) continue;
             const double velocityTerms = pb.G.col(k).dot(v) + pb.b[k];
             const double residual = velocityTerms + pb.C.col(k).dot(s.lambda);
-            worst = nanMax(worst, relative(std::abs(residual), std::abs(velocityTerms)));
+            note(std::abs(residual), std::abs(velocityTerms));
             const double delta = -st.relaxation * residual / rowDiagonal[k];
             s.lambda[k] += delta;
             v += delta * MinvG.col(k);
@@ -72,9 +79,9 @@ Result gaussSeidel(const Problem& pb, const GaussSeidelSettings& st, const Solut
             if (st.law == Law::Coulomb) uHat[0] += pb.mu[c] * std::hypot(u[1], u[2]);
             const double step = st.relaxation * rho[c];
             const Eigen::Vector3d rc = s.r.segment<3>(3 * c);
-            const Eigen::Vector3d delta = projectOntoCone(rc - step * uHat, pb.mu[c]) - rc;
-            worst = nanMax(worst, relative(std::abs(delta[0]) / step, std::abs(u[0])));
-            worst = nanMax(worst, relative(std::hypot(delta[1], delta[2]) / step, std::hypot(u[1], u[2])));
+            const Eigen::Vector3d delta = projectOntoFrictionCone(rc - step * uHat, pb.mu[c]) - rc;
+            note(std::abs(delta[0]) / step, std::abs(u[0]));
+            note(std::hypot(delta[1], delta[2]) / step, std::hypot(u[1], u[2]));
             s.r.segment<3>(3 * c) += delta;
             for (int j = 0; j < 3; ++j) v += delta[j] * MinvH.col(3 * c + j);
         }
@@ -88,11 +95,13 @@ Result gaussSeidel(const Problem& pb, const GaussSeidelSettings& st, const Solut
             res.status = "converged";
             break;
         }
+        nesterov.afterSweep(largest);
     }
+    nesterov.finish();
     res.iterations = sweep;
-    s.v = velocity(pb, s.r, s.lambda);  // without the round-off accumulated by the updates
-    res.errors = errors(pb, s);
+    s.v = velocityOf(s.r, s.lambda);  // without the round-off accumulated by the updates
     res.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    res.errors = errors(pb, s);
     return res;
 }
 
