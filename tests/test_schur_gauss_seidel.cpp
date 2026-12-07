@@ -9,6 +9,8 @@
 //      exact bilateral rows; the stiff chain converges; a converged guess needs one sweep;
 //   6. Alart and Curnier's projections (Coulomb's law): the projection itself, the closed-form point mass, the stiff
 //      and the mixed chain with and without Nesterov; the convexified law is rejected.
+//   7. SchurGaussSeidel on a sequence of problems: the analysis of K is reused exactly while K keeps its pattern,
+//      redone when it changes, and every result equals that of schurGaussSeidel() on the problem alone.
 // Nesterov's extrapolation is on unless a test switches it off.
 
 #include <cmath>
@@ -194,6 +196,30 @@ void testAlartCurnier() {
     expect(rejected, "Alart-Curnier: the convexified law is rejected");
 }
 
+void testSequence() {
+    ffclib::SchurGaussSeidelSettings st;
+    st.law = ffclib::Law::Convexified;
+    st.atol = 1e-10;
+    st.max_sweeps = 20000;  // the stiff chain does not converge to this tolerance in the convexified law: equal sweeps
+    const ffclib::Problem first = test::feasibleProblem();
+    ffclib::Problem next = first;  // the next time step: other values, the same pattern of K
+    next.f *= 1.3;
+    next.M *= 1.1;
+    next.C *= 2;
+    const ffclib::Problem other = test::stiffChain(30, 1e-10);  // another pattern
+    const std::vector<std::pair<const ffclib::Problem*, bool>> sequence = {{&first, false}, {&next, true}, {&other, false}, {&other, true}, {&first, false}};
+    ffclib::SchurGaussSeidel solver(st);
+    for (std::size_t k = 0; k < sequence.size(); ++k) {
+        const auto& [pb, reused] = sequence[k];
+        const std::string what = "sequence, problem " + std::to_string(k);
+        const ffclib::Result res = solver.solve(*pb);
+        const ffclib::Result alone = ffclib::schurGaussSeidel(*pb, st);
+        expect(res.status.find(reused ? "analysis reused" : "new analysis") != std::string::npos, what + (reused ? ": analysis reused" : ": new analysis"));
+        expect(res.iterations == alone.iterations && res.solution.v == alone.solution.v && res.solution.r == alone.solution.r && res.solution.lambda == alone.solution.lambda,
+               what + ": the same result as alone");
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -203,5 +229,6 @@ int main() {
     testLimits();
     testNesterov();
     testAlartCurnier();
+    testSequence();
     return test::finish("test_schur_gauss_seidel");
 }

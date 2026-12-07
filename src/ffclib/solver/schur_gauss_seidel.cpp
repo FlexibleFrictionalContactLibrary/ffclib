@@ -29,11 +29,14 @@ const char* orderingName(Ordering ordering) {
     return "?";
 }
 
-void checkSettings(const Problem& pb, const SchurGaussSeidelSettings& st, const Solution* guess) {
+void checkSettings(const SchurGaussSeidelSettings& st) {
     if (!(st.relaxation > 0 && st.relaxation < 2) || !(st.atol > 0) || !(st.rtol >= 0) || st.max_sweeps < 0 || st.refinement_steps < 0)
         throw std::invalid_argument("ffclib Schur Gauss-Seidel: invalid settings");
     if (st.local_solver == LocalSolver::ProjectAlartCurnier && st.law != Law::Coulomb)
         throw std::invalid_argument("ffclib Schur Gauss-Seidel: Alart and Curnier's projections solve Coulomb's law only");
+}
+
+void checkGuess(const Problem& pb, const Solution* guess) {
     if (guess && guess->r.size() != 3 * pb.nc()) throw std::invalid_argument("ffclib Schur Gauss-Seidel: the guess does not match the problem");
 }
 
@@ -162,23 +165,34 @@ SweepError sweep(const Problem& pb, const SchurGaussSeidelSettings& st, const Co
     return error;
 }
 
-// " (ordering, nnz L, height, nnz Y, rows per contact, setup time)" for the status.
-std::string statistics(Ordering ordering, const LdltFactor& factor, const ContactBlocks& blocks, int nc, double setupSeconds) {
+// " (ordering, nnz L, height, nnz Y, rows per contact, setup time, whether the analysis was reused)" for the status.
+std::string statistics(Ordering ordering, const LdltFactor& factor, const ContactBlocks& blocks, int nc, double setupSeconds, bool reused) {
     char text[256];
-    std::snprintf(text, sizeof text, " (%s, nnz L %ld, height %d, nnz Y %zu = %.1f rows per contact, setup %.3f s)", orderingName(ordering), factor.nonZeros(), factor.height(), blocks.rows(),
-                  nc > 0 ? static_cast<double>(blocks.rows()) / nc : 0.0, setupSeconds);
+    std::snprintf(text, sizeof text, " (%s, nnz L %ld, height %d, nnz Y %zu = %.1f rows per contact, setup %.3f s, %s)", orderingName(ordering), factor.nonZeros(), factor.height(), blocks.rows(),
+                  nc > 0 ? static_cast<double>(blocks.rows()) / nc : 0.0, setupSeconds, reused ? "analysis reused" : "new analysis");
     return text;
 }
 
 }  // namespace
 
-Result schurGaussSeidel(const Problem& pb, const SchurGaussSeidelSettings& st, const Solution* guess) {
+SchurGaussSeidel::SchurGaussSeidel(const SchurGaussSeidelSettings& settings) : m_settings(settings) {
+    checkSettings(m_settings);
+}
+
+Result SchurGaussSeidel::solve(const Problem& pb, const Solution* guess) {
     const auto start = std::chrono::steady_clock::now();
     auto secondsSinceStart = [&]() { return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(); };
-    checkSettings(pb, st, guess);
+    const SchurGaussSeidelSettings& st = m_settings;
+    checkGuess(pb, guess);
 
-    // K factorized, the contact blocks, and q = H^T v_0 + w with v_0 the velocity of r = 0, so that u = q + Y^T t.
-    SchurComplement schur(pb, st.ordering);
+    // K factorized (with the last analysis if K kept its pattern), the contact blocks, and q = H^T v_0 + w with v_0 the
+    // velocity of r = 0, so that u = q + Y^T t.
+    bool reused = false;
+    if (m_schur)
+        reused = m_schur->refactorize(pb);
+    else
+        m_schur.emplace(pb, st.ordering);
+    SchurComplement& schur = *m_schur;
     const ContactBlocks blocks(schur, pb.nc());
     const Vector q = pb.w + pb.H.transpose() * schur.balance(Vector::Zero(3 * pb.nc()), 0).v;
     const double setupSeconds = secondsSinceStart();
@@ -220,8 +234,12 @@ Result schurGaussSeidel(const Problem& pb, const SchurGaussSeidelSettings& st, c
     s = schur.balance(s.r, st.refinement_steps);
     res.seconds = secondsSinceStart();
     res.errors = errors(pb, s, blocks.rho());
-    res.status += statistics(st.ordering, schur.factor(), blocks, pb.nc(), setupSeconds);
+    res.status += statistics(st.ordering, schur.factor(), blocks, pb.nc(), setupSeconds, reused);
     return res;
+}
+
+Result schurGaussSeidel(const Problem& pb, const SchurGaussSeidelSettings& settings, const Solution* guess) {
+    return SchurGaussSeidel(settings).solve(pb, guess);
 }
 
 }  // namespace ffclib

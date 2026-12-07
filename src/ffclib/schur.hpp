@@ -1,5 +1,6 @@
 #pragma once
 
+#include <optional>
 #include <vector>
 
 #include <Eigen/SparseCholesky>
@@ -62,10 +63,21 @@ namespace ffclib {
 
 // P A P^T = L D L^T of a symmetric matrix A with a nonsingular D (positive definite or quasi-definite A) in the given
 // ordering, and forward substitutions of sparse right-hand sides along the elimination tree of L.
+//
+// The analysis (the ordering P, the elimination tree and the pattern of L) depends only on the pattern of A. A matrix
+// with the same pattern and other values is factorized by refactorize() with this analysis: only the numeric
+// factorization is redone.
 class LdltFactor {
    public:
     // A by its lower triangle. Throws std::invalid_argument if a pivot is zero.
     LdltFactor(const CSC& lowerA, Ordering ordering);
+
+    // A has the pattern (the stored entries) of the matrix of the constructor.
+    bool samePattern(const CSC& lowerA) const;
+
+    // Factorizes A with this factor's analysis. Throws std::invalid_argument if A has another pattern (samePattern())
+    // or a pivot is zero.
+    void refactorize(const CSC& lowerA);
 
     // Y = L^-1 P B on its nonzero rows: `rows` (indices of P A P^T, ascending) and `values` (row k: row rows[k] of Y).
     struct Columns {
@@ -90,11 +102,20 @@ class LdltFactor {
     const CSC& matrixL() const { return m_ldlt.matrixL().nestedExpression(); }  // L as Eigen stores it (entries above the diagonal: none)
 
    private:
+    // The values of A into m_permuted (A compressed, with the pattern of the constructor).
+    void permuteValues(const CSC& A);
+
+    // The numeric factorization of m_permuted, and D^-1.
+    void factorize();
+
     // P B (columns first .. first + k - 1) into the workspace m_y, and in m_path the rows of Y, ascending: the union of
     // the paths from the rows of P B to the root, marked in m_onPath.
     void markPath(const CSC& B, int first, int k);
 
     Eigen::VectorXi m_permutation;                                                 // row i of A is row m_permutation[i] of P A P^T
+    std::vector<int> m_outer, m_inner;                                             // the pattern of A (compressed columns)
+    CSC m_permuted;                                                                // the lower triangle of P A P^T
+    std::vector<int> m_source;                                                     // value q of m_permuted is value m_source[q] of A
     Eigen::SimplicialLDLT<CSC, Eigen::Lower, Eigen::NaturalOrdering<int>> m_ldlt;  // of P A P^T
     Vector m_inverseD;
     Eigen::VectorXi m_parent;  // elimination tree of L: parent of each column, -1 at a root
@@ -105,28 +126,36 @@ class LdltFactor {
     std::vector<int> m_path;                         // the same rows, in the order found
 };
 
+// The factorization of K of one problem at a time: refactorize() takes the next problem, and while K keeps its pattern
+// (e.g. the time steps of one simulation between changes of the bodies or the bilateral rows) the analysis of K is
+// reused (LdltFactor). The problem must outlive its use: the object refers to it.
 class SchurComplement {
    public:
     // Factorizes K. Throws std::invalid_argument if a pivot is zero (possible only with rows without compliance).
     explicit SchurComplement(const Problem& pb, Ordering ordering = Ordering::NestedDissection);
 
+    // Factorizes K of pb, which becomes this object's problem: with the analysis of the last factorization if K has
+    // its pattern (returns true), otherwise with a new one (returns false). Throws as the constructor.
+    bool refactorize(const Problem& pb);
+
     using Columns = LdltFactor::Columns;
 
     // W_cc of contact c (zero if H_c = 0); with `Y`, also Y_c on its nonzero rows (indices of P K P^T). Uses a
     // workspace of the object: not thread safe.
-    Eigen::Matrix3d delassusBlock(int c, Columns* Y = nullptr) { return m_factor.forward(m_pb.H, 3 * c, 3, Y); }
+    Eigen::Matrix3d delassusBlock(int c, Columns* Y = nullptr) { return m_factor->forward(m_pb->H, 3 * c, 3, Y); }
 
-    const LdltFactor& factor() const { return m_factor; }
-    const Vector& inverseD() const { return m_factor.inverseD(); }  // D^-1, rows of P K P^T
-    long factorNonZeros() const { return m_factor.nonZeros(); }
+    const LdltFactor& factor() const { return *m_factor; }
+    const Vector& inverseD() const { return m_factor->inverseD(); }  // D^-1, rows of P K P^T
+    long factorNonZeros() const { return m_factor->nonZeros(); }
 
     // (v, lambda) of the percussions r from K [v; -lambda] = [f + H r; -b], followed by `refinements` steps of
     // iterative refinement against K (round-off).
     Solution balance(const Vector& r, int refinements) const;
 
    private:
-    const Problem& m_pb;
-    LdltFactor m_factor;
+    const Problem* m_pb;
+    Ordering m_ordering;
+    std::optional<LdltFactor> m_factor;  // Eigen's factorizations cannot be copied or moved: replaced in place
 };
 
 }  // namespace ffclib

@@ -1,11 +1,14 @@
-// Reads a problem, solves it and prints the errors of the solution (and of the solution stored in the file, if
-// any): balance (momentum units), bilateral rows and contacts with both laws (velocity units), error.hpp.
+// Reads problems, solves them one after the other and prints the errors of each solution (and of the solution stored
+// in the file, if any): balance (momentum units), bilateral rows and contacts with both laws (velocity units),
+// error.hpp. The schur-* solvers keep their analysis of K from file to file while K keeps its pattern
+// (SchurGaussSeidel), as in a simulation that solves its time steps one after the other.
 //
-//   ffclib_solve FILE [options]     (ffclib_solve --help lists the options)
+//   ffclib_solve FILE... [options]     (ffclib_solve --help lists the options)
 
 #include <algorithm>
 #include <cstdio>
 #include <functional>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -36,11 +39,12 @@ namespace {
 // The usage and the options, with the solvers of this build.
 void printHelp(std::FILE* stream, const char* program) {
     std::fprintf(stream,
-                 "usage: %s FILE [options]\n"
+                 "usage: %s FILE... [options]\n"
                  "\n"
-                 "Reads a frictional contact problem (HDF5), solves it and prints the errors of the solution and of the\n"
-                 "solution stored in the file, if any: balance (momentum units), bilateral rows and contacts with both\n"
-                 "laws (velocity units).\n"
+                 "Reads frictional contact problems (HDF5), solves them one after the other and prints the errors of each\n"
+                 "solution and of the solution stored in the file, if any: balance (momentum units), bilateral rows and\n"
+                 "contacts with both laws (velocity units). The schur-* solvers reuse their analysis of K from file to\n"
+                 "file while K keeps its pattern (e.g. the time steps of one simulation, given in order).\n"
                  "\n"
                  "options:\n"
                  "  --solver NAME          schur-gauss-seidel-project-soc (default),\n"
@@ -88,7 +92,7 @@ void printHelp(std::FILE* stream, const char* program) {
                  "                         dual or reduced-dual)\n"
                  "  --cold                 start from zero instead of the file's first guess (Gauss-Seidel solvers);\n"
                  "                         a switch without value\n"
-                 "  --out FILE             write the problem with the new solution to FILE\n"
+                 "  --out FILE             write the problem with the new solution to FILE (one FILE only)\n"
                  "  --help                 print this help\n");
 }
 
@@ -100,7 +104,10 @@ int main(int argc, char** argv) {
             printHelp(stdout, argv[0]);
             return 0;
         }
-    if (argc < 2 || std::string(argv[1]).rfind("--", 0) == 0) {
+    std::vector<std::string> files;  // the arguments before the first option
+    int firstOption = 1;
+    for (; firstOption < argc && std::string(argv[firstOption]).rfind("--", 0) != 0; ++firstOption) files.emplace_back(argv[firstOption]);
+    if (files.empty()) {
         std::fprintf(stderr, "missing FILE\n\n");
         printHelp(stderr, argv[0]);
         return 2;
@@ -111,7 +118,7 @@ int main(int argc, char** argv) {
     bool formGiven = false;  // cuopt's default form is dual, not primal
     bool cold = false;
     ffclib::Ordering ordering = ffclib::Ordering::NestedDissection;
-    for (int i = 2; i < argc; ++i) {
+    for (int i = firstOption; i < argc; ++i) {
         const std::string arg = argv[i];
         const char* value = i + 1 < argc ? argv[i + 1] : "";
         if (arg == "--cold") {
@@ -195,8 +202,12 @@ int main(int argc, char** argv) {
 
     // The solvers of this build: a problem and a starting point (used by the Gauss-Seidel solvers) to a result.
     using Solve = std::function<ffclib::Result(const ffclib::Problem&, const ffclib::Solution*)>;
+    // One SchurGaussSeidel for all files, created at its first solve (its settings are checked then).
     auto schurSolver = [&](ffclib::LocalSolver local) {
-        return Solve([&, local](const ffclib::Problem& pb, const ffclib::Solution* guess) { return ffclib::schurGaussSeidel(pb, schurSettings(local), guess); });
+        return Solve([&, local, solver = std::shared_ptr<ffclib::SchurGaussSeidel>()](const ffclib::Problem& pb, const ffclib::Solution* guess) mutable {
+            if (!solver) solver = std::make_shared<ffclib::SchurGaussSeidel>(schurSettings(local));
+            return solver->solve(pb, guess);
+        });
     };
     const std::vector<std::pair<std::string, Solve>> solvers = {
         {"schur-gauss-seidel-project-soc", schurSolver(ffclib::LocalSolver::ProjectSoc)},
@@ -236,25 +247,34 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "cuopt takes --form dual or reduced-dual (it returns no duals, so the percussions must be variables)\n");
         return 2;
     }
+    if (!out.empty() && files.size() > 1) {
+        std::fprintf(stderr, "--out needs a single FILE\n");
+        return 2;
+    }
 
     auto print = [](const char* what, const ffclib::Errors& e) {
         std::printf("%-16s balance %.3e, bilateral %.3e, contacts Coulomb %.3e, convexified %.3e\n", what, e.balance, e.bilateral, e.coulomb, e.convexified);
     };
-    const ffclib::Record rec = ffclib::read(argv[1]);
-    const ffclib::Problem& pb = rec.problem;
-    std::printf("%s: nv %d, nc %d, nb %d\n", argv[1], pb.nv(), pb.nc(), pb.nb());
-    if (rec.solution) {
-        print("stored solution", ffclib::errors(pb, *rec.solution));
-    }
+    bool allConverged = true;
+    double seconds = 0;
+    for (const std::string& file : files) {
+        const ffclib::Record rec = ffclib::read(file);
+        const ffclib::Problem& pb = rec.problem;
+        std::printf("%s: nv %d, nc %d, nb %d\n", file.c_str(), pb.nv(), pb.nc(), pb.nb());
+        if (rec.solution) print("stored solution", ffclib::errors(pb, *rec.solution));
 
-    const ffclib::Result res = (*solve)(pb, !cold && !rec.guesses.empty() ? &rec.guesses.front() : nullptr);
-    std::printf("%s: %s, %d iterations, %.3f s\n", name.c_str(), res.status.c_str(), res.iterations, res.seconds);
-    print("solution", res.errors);
+        const ffclib::Result res = (*solve)(pb, !cold && !rec.guesses.empty() ? &rec.guesses.front() : nullptr);
+        std::printf("%s: %s, %d iterations, %.3f s\n", name.c_str(), res.status.c_str(), res.iterations, res.seconds);
+        print("solution", res.errors);
+        allConverged = allConverged && res.converged;
+        seconds += res.seconds;
 
-    if (!out.empty()) {
-        ffclib::Record solved = rec;
-        solved.solution = res.solution;
-        ffclib::write(out, solved);
+        if (!out.empty()) {
+            ffclib::Record solved = rec;
+            solved.solution = res.solution;
+            ffclib::write(out, solved);
+        }
     }
-    return res.converged ? 0 : 1;
+    if (files.size() > 1) std::printf("%zu problems, %.3f s in the solver\n", files.size(), seconds);
+    return allConverged ? 0 : 1;
 }

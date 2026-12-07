@@ -32,11 +32,27 @@ Eigen::VectorXi positions(const std::vector<int>& order) {
     return position;
 }
 
+// A itself if it is compressed, otherwise a compressed copy in `copy`.
+const CSC& compressed(const CSC& A, CSC& copy) {
+    if (A.isCompressed()) return A;
+    copy = A;
+    copy.makeCompressed();
+    return copy;
+}
+
+// A with its values replaced by the numbers of its entries, 0, 1, ... in storage order (exact in double).
+CSC entryNumbers(const CSC& A) {
+    CSC numbers = A;
+    for (Eigen::Index p = 0; p < numbers.nonZeros(); ++p) numbers.valuePtr()[p] = static_cast<double>(p);
+    return numbers;
+}
+
 // The lower triangle of P A P^T, A given by its lower triangle, P by `position` (positions()).
 CSC permuted(const CSC& lowerA, const Eigen::VectorXi& position) {
     const Eigen::PermutationMatrix<Eigen::Dynamic, Eigen::Dynamic, int> P(position);
     CSC A(lowerA.rows(), lowerA.cols());
     A.selfadjointView<Eigen::Lower>() = lowerA.selfadjointView<Eigen::Lower>().twistedBy(P);
+    A.makeCompressed();
     return A;
 }
 
@@ -63,15 +79,48 @@ int treeHeight(const Eigen::VectorXi& parent) {
 }  // namespace
 
 LdltFactor::LdltFactor(const CSC& lowerA, Ordering ordering) : m_permutation(positions(eliminationOrder(lowerA, ordering))) {
-    m_ldlt.compute(permuted(lowerA, m_permutation));
-    if (m_ldlt.info() != Eigen::Success) throw std::invalid_argument("ffclib LDL^T: a zero pivot (a row without compliance eliminated too early)");
-    m_inverseD = m_ldlt.vectorD().cwiseInverse();
+    CSC copy;
+    const CSC& A = compressed(lowerA, copy);
+    m_outer.assign(A.outerIndexPtr(), A.outerIndexPtr() + A.cols() + 1);
+    m_inner.assign(A.innerIndexPtr(), A.innerIndexPtr() + A.nonZeros());
+    // The pattern of P A P^T, and for each of its entries the entry of A it comes from.
+    m_permuted = permuted(entryNumbers(A), m_permutation);
+    m_source.resize(static_cast<std::size_t>(m_permuted.nonZeros()));
+    for (std::size_t q = 0; q < m_source.size(); ++q) m_source[q] = static_cast<int>(m_permuted.valuePtr()[q]);
+    permuteValues(A);
+    m_ldlt.analyzePattern(m_permuted);
+    factorize();
     m_parent = eliminationTree(matrixL());
     m_height = treeHeight(m_parent);
     const int n = size();
     m_y.setZero(n, 3);
     m_onPath.setConstant(n, false);
     m_path.reserve(static_cast<std::size_t>(n));
+}
+
+bool LdltFactor::samePattern(const CSC& lowerA) const {
+    CSC copy;
+    const CSC& A = compressed(lowerA, copy);
+    return A.rows() == A.cols() && A.cols() + 1 == static_cast<Eigen::Index>(m_outer.size()) && std::equal(m_outer.begin(), m_outer.end(), A.outerIndexPtr()) &&
+           A.nonZeros() == static_cast<Eigen::Index>(m_inner.size()) && std::equal(m_inner.begin(), m_inner.end(), A.innerIndexPtr());
+}
+
+void LdltFactor::refactorize(const CSC& lowerA) {
+    CSC copy;
+    const CSC& A = compressed(lowerA, copy);
+    if (!samePattern(A)) throw std::invalid_argument("ffclib LDL^T: refactorize() needs the pattern of the analyzed matrix");
+    permuteValues(A);
+    factorize();
+}
+
+void LdltFactor::permuteValues(const CSC& A) {
+    for (std::size_t q = 0; q < m_source.size(); ++q) m_permuted.valuePtr()[q] = A.valuePtr()[m_source[q]];
+}
+
+void LdltFactor::factorize() {
+    m_ldlt.factorize(m_permuted);
+    if (m_ldlt.info() != Eigen::Success) throw std::invalid_argument("ffclib LDL^T: a zero pivot (a row without compliance eliminated too early)");
+    m_inverseD = m_ldlt.vectorD().cwiseInverse();
 }
 
 void LdltFactor::markPath(const CSC& B, int first, int k) {
@@ -138,21 +187,35 @@ Vector LdltFactor::backwardSolve(const Vector& t) const {
     return x;
 }
 
-SchurComplement::SchurComplement(const Problem& pb, Ordering ordering) : m_pb(pb), m_factor(kktMatrix(pb), ordering) {}
+SchurComplement::SchurComplement(const Problem& pb, Ordering ordering) : m_pb(&pb), m_ordering(ordering) {
+    m_factor.emplace(kktMatrix(pb), ordering);
+}
+
+bool SchurComplement::refactorize(const Problem& pb) {
+    const CSC K = kktMatrix(pb);
+    m_pb = &pb;
+    if (m_factor->samePattern(K)) {
+        m_factor->refactorize(K);
+        return true;
+    }
+    m_factor.reset();  // before the new analysis: both would need their memory at once
+    m_factor.emplace(K, m_ordering);
+    return false;
+}
 
 Solution SchurComplement::balance(const Vector& r, int refinements) const {
-    const int nv = m_pb.nv(), nb = m_pb.nb();
+    const int nv = m_pb->nv(), nb = m_pb->nb();
     Vector rhs(nv + nb);
-    rhs.head(nv) = m_pb.f + m_pb.H * r;
-    rhs.tail(nb) = -m_pb.b;
-    Vector x = m_factor.solve(rhs);
+    rhs.head(nv) = m_pb->f + m_pb->H * r;
+    rhs.tail(nb) = -m_pb->b;
+    Vector x = m_factor->solve(rhs);
     for (int i = 0; i < refinements; ++i) {
         Vector residual = rhs;  // rhs - K x
-        residual.head(nv).noalias() -= m_pb.M * x.head(nv);
-        residual.head(nv).noalias() -= m_pb.G * x.tail(nb);
-        residual.tail(nb).noalias() -= m_pb.G.transpose() * x.head(nv);
-        residual.tail(nb).noalias() += m_pb.C * x.tail(nb);
-        x += m_factor.solve(residual);
+        residual.head(nv).noalias() -= m_pb->M * x.head(nv);
+        residual.head(nv).noalias() -= m_pb->G * x.tail(nb);
+        residual.tail(nb).noalias() -= m_pb->G.transpose() * x.head(nv);
+        residual.tail(nb).noalias() += m_pb->C * x.tail(nb);
+        x += m_factor->solve(residual);
     }
     return {x.head(nv), r, -x.tail(nb)};
 }

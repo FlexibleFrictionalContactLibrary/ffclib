@@ -1,6 +1,9 @@
 #pragma once
 
+#include <optional>
+
 #include <ffclib/ordering.hpp>
+#include <ffclib/schur.hpp>
 #include <ffclib/solver/solver.hpp>
 
 // Projected Gauss-Seidel on the contacts with the bilateral rows eliminated exactly (Schur complement).
@@ -57,10 +60,26 @@ struct SchurGaussSeidelSettings {
     bool nesterov{true};
 };
 
-// Starts from the contact percussions of `guess` (its v and lambda are not used) or from zero. Throws
-// std::invalid_argument for invalid settings (also LocalSolver::ProjectAlartCurnier with Law::Convexified), a guess
-// that does not match the problem, or a K that cannot be factorized (schur.hpp: a zero pivot of a row without
-// compliance).
+// The solver for a sequence of problems, e.g. the time steps of one simulation. It keeps the factorization of K between
+// solves: while K keeps its pattern (the same bodies and bilateral rows, other values) the ordering and the symbolic
+// analysis of K are reused and only its numeric factorization is redone; a problem with another pattern is analyzed
+// anew (schur.hpp). Results are the same as those of schurGaussSeidel(), which analyzes every problem.
+class SchurGaussSeidel {
+   public:
+    // Throws std::invalid_argument for invalid settings (also LocalSolver::ProjectAlartCurnier with Law::Convexified).
+    explicit SchurGaussSeidel(const SchurGaussSeidelSettings& settings = {});
+
+    // Starts from the contact percussions of `guess` (its v and lambda are not used) or from zero. Throws
+    // std::invalid_argument for a guess that does not match the problem or a K that cannot be factorized (schur.hpp: a
+    // zero pivot of a row without compliance). The status says whether the analysis was reused.
+    Result solve(const Problem& pb, const Solution* guess = nullptr);
+
+   private:
+    SchurGaussSeidelSettings m_settings;
+    std::optional<SchurComplement> m_schur;  // of the last problem; refers to it only during solve()
+};
+
+// One problem: SchurGaussSeidel(settings).solve(pb, guess).
 Result schurGaussSeidel(const Problem& pb, const SchurGaussSeidelSettings& settings, const Solution* guess = nullptr);
 
 }  // namespace ffclib

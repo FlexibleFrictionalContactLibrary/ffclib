@@ -3,6 +3,8 @@
 //   2. a chain (stiffChain's KKT matrix): nested dissection keeps the elimination tree low, AMD makes it a path;
 //   3. LdltFactor in every ordering: solve and the forward substitution Y^T D^-1 Y = B^T A^-1 B against dense
 //      references, for a positive definite and a quasi-definite (KKT) matrix;
+//   4. LdltFactor::refactorize(): new values on the same pattern give exactly the factor of a new analysis; another
+//      pattern is recognized and rejected.
 // METIS is tested where it was built (FFCLIB_WITH_METIS), skipped otherwise.
 
 #include <algorithm>
@@ -132,11 +134,43 @@ void testFactor() {
         }
 }
 
+void testRefactorize() {
+    ffclib::Problem pb = test::randomRecord(6, 8, 10, true, true, 5).problem;
+    for (int k = 0; k < pb.nb(); ++k) pb.C.coeffRef(k, k) += 1;  // compliant: K quasi-definite
+    ffclib::Problem scaled = pb;                                 // other values, the same pattern
+    scaled.M *= 2;
+    scaled.G *= 0.5;
+    scaled.C *= 3;
+    const ffclib::CSC K = kkt(pb), K2 = kkt(scaled);
+    const int n = static_cast<int>(K.rows());
+    const ffclib::Vector x = ffclib::Vector::LinSpaced(n, -1, 1);
+    for (const auto& [ordering, name] : orderings()) {
+        ffclib::LdltFactor factor(K, ordering);
+        expect(factor.samePattern(K2), name + ": scaled values keep the pattern");
+        factor.refactorize(K2);
+        const ffclib::LdltFactor fresh(K2, ordering);
+        expect(factor.solve(x) == fresh.solve(x) && factor.inverseD() == fresh.inverseD(), name + ": refactorize() gives the factor of a new analysis exactly");
+        const ffclib::Vector reference = Eigen::MatrixXd(ffclib::CSC(K2.selfadjointView<Eigen::Lower>())).lu().solve(x);
+        expect((factor.solve(x) - reference).lpNorm<Eigen::Infinity>() < 1e-10, name + ": refactorize() solves the new matrix");
+
+        const ffclib::CSC other = randomPattern(n, 3, 1, 9);
+        expect(!factor.samePattern(other), name + ": another pattern is recognized");
+        bool rejected = false;
+        try {
+            factor.refactorize(other);
+        } catch (const std::invalid_argument&) {
+            rejected = true;
+        }
+        expect(rejected, name + ": refactorize() rejects another pattern");
+    }
+}
+
 }  // namespace
 
 int main() {
     testPermutations();
     testChainHeight();
     testFactor();
+    testRefactorize();
     return test::finish("test_ordering");
 }

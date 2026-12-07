@@ -63,7 +63,7 @@ untouched and not built.
 | `src/ffclib/schur.hpp` | `SchurComplement`: LDLᵀ of K = [M, G; Gᵀ, −C], contact blocks of the effective Delassus matrix (error measure, Schur Gauss–Seidel) |
 | `src/ffclib/ordering.hpp` | fill-reducing orderings of K: nested dissection (default, keeps the elimination tree low), AMD, METIS (optional) |
 | `src/ffclib/solver/solver.hpp` | what all solvers share: `Law` (Coulomb or convexified), `Result` |
-| `src/ffclib/solver/schur_gauss_seidel.hpp` | `schurGaussSeidel()`, **the default solver**: Gauss–Seidel on the contacts (local solvers: one projection onto the friction cone, Alart and Curnier's projections, or the exact local solution), bilateral rows eliminated exactly through an LDLᵀ of K, Nesterov's extrapolation |
+| `src/ffclib/solver/schur_gauss_seidel.hpp` | `schurGaussSeidel()`, **the default solver**: Gauss–Seidel on the contacts (local solvers: one projection onto the friction cone, Alart and Curnier's projections, or the exact local solution), bilateral rows eliminated exactly through an LDLᵀ of K, Nesterov's extrapolation; `SchurGaussSeidel` for a sequence of problems (time steps), which reuses the ordering and symbolic analysis of K while its pattern stays |
 | `src/ffclib/solver/gauss_seidel.hpp` | `gaussSeidel()`: naive projected Gauss–Seidel / SOR on the global problem (contacts and bilateral rows) |
 | `src/ffclib/solver/local.hpp` | `solveLocal()`: one contact's 3×3 problem (both laws) in closed form up to a quartic root |
 | `src/ffclib/solver/conic/cone_program.hpp` | the convexified problem as a cone program (`coneProgram()`), the dual of any cone program (`dualProgram()`), the reduced dual (`reducedDualProgram()`), `ConicSettings` |
@@ -78,12 +78,16 @@ const ffclib::Record rec = ffclib::read("slinky_000500.hdf5");   // plain fclib 
 ffclib::SchurGaussSeidelSettings settings;                       // Coulomb's law, atol 1e-6, rtol 0
 const ffclib::Result res = ffclib::schurGaussSeidel(rec.problem, settings, &rec.guesses.front());
 // res.solution (v, r, lambda), res.converged, res.status, res.iterations, res.seconds, res.errors.{balance, bilateral, coulomb, convexified}
+ffclib::SchurGaussSeidel solver(settings);                       // time steps: K analyzed once per pattern
+for (const ffclib::Problem& step : steps) solver.solve(step);
 const ffclib::Result conic = ffclib::clarabel(rec.problem);      // the convexified law, Clarabel's defaults
 const ffclib::Errors e = ffclib::errors(rec.problem, *rec.solution);  // of any candidate (v, r, lambda)
 ```
 
-`examples/solve.cpp` is this as a program: `build/ffclib_solve FILE [--solver NAME] [--atol A] [--rtol R] ...`
-(default solver `schur-gauss-seidel-project-soc`); `ffclib_solve --help` lists the options and the solvers of the build.
+`examples/solve.cpp` is this as a program: `build/ffclib_solve FILE... [--solver NAME] [--atol A] [--rtol R] ...`
+(default solver `schur-gauss-seidel-project-soc`); several files are solved one after the other with one solver,
+so the time steps of a simulation, given in order, reuse the analysis of K. `ffclib_solve --help` lists the options
+and the solvers of the build.
 
 **Solvers.** Each returns a `Result` with the errors of its solution and takes an absolute and a relative
 tolerance, `atol` and `rtol`. The Gauss–Seidel solvers solve either law (Coulomb's law with the shift taken from the

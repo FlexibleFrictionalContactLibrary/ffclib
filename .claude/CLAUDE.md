@@ -12,7 +12,7 @@ contact geometry, time step, history) does not belong in it.
 - `src/ffclib/` – library, headers and sources side by side, included as `<ffclib/...>`: `problem` (Problem,
   Solution, check, MassInverse; sizes nv, nc, nb), `io` (read/write a Record), `error` (balance, bilateral, contact errors of a candidate),
   `cone.hpp` (projection), `schur` (LDLᵀ of K, contact blocks), `ordering` (nested dissection, AMD, optional METIS).
-  `solver/`: `solver.hpp` (Law, Result), `schur_gauss_seidel` (the default solver), `gauss_seidel` (naive projected Gauss–Seidel/SOR),
+  `solver/`: `solver.hpp` (Law, Result), `schur_gauss_seidel` (the default solver; `SchurGaussSeidel` reuses the analysis of K across time steps), `gauss_seidel` (naive projected Gauss–Seidel/SOR),
   `conic/` (`cone_program` = convexified problem in the velocity form + ConicSettings; `clarabel`, `scs`, `qoco`,
   `conicxx`, `cuopt`, each behind `FFCLIB_WITH_<NAME>`: the CPU ones default ON at top level (user), cuOpt OFF; cuOpt
   gets one of the two dual forms, dual or reduced dual, never the velocity form). More solvers will follow.

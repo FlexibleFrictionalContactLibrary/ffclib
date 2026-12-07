@@ -193,12 +193,13 @@ Solver improvements, after the current changes have landed (user, 2026-12-03):
   sweeps. CardilloCxx factorizes S_bb with its own BlockSparseLDLT, ffclib with scalar SimplicialLDLT (AMD).
   The impression "CardilloCxx is much faster" came from different targets (report atol 1e-5 on other problems,
   user's run on net_wires_002452 at atol 1e-10).
-- Reuse the analysis (proposal, not discussed in detail yet): split `LdltFactor` into an analysis (ordering, pattern
-  of P K P^T, map from the entries of M, G, C into it, symbolic factorization, elimination tree) and a numeric
-  refactorization; a solver object keeps the analysis while the patterns of M, G, C stay the same (generic, no
-  producer knowledge); `ffclib_solve` with several files solves them with one analysis and reports analysis and
-  per-problem time. Expected ~0.3 s setup per problem on net_wires_tmp instead of ~1.0 s (estimate from the split
-  above), i.e. Schur ~0.4 s per step. The condensed variant's S factorization (AMD) is reusable the same way.
+- Reuse the analysis: implemented (user, 2026-12-03). `LdltFactor::samePattern()`/`refactorize()` (the permuted
+  pattern, a map from A's entries into it, Eigen's symbolic analysis kept; only the numeric factorization redone),
+  `SchurComplement::refactorize(pb)` (new analysis if K's pattern changed), `SchurGaussSeidel` (solver object; the
+  free `schurGaussSeidel()` is a one-problem use of it), `ffclib_solve FILE...` (one solver for all files). Results
+  bitwise equal to a new analysis (tests). net_wires_tmp 40-46, atol 2e-4: setup 1.08 s (first) -> 0.24-0.26 s,
+  0.34-0.36 s per step (CardilloCxx condensed 0.67-0.88 s at a 5-7x larger error). Left in the 0.25 s: assembling K
+  by triplets (~0.10 s; a map from M, G, C straight into P K P^T would remove it), numeric factorization (0.14 s).
 - Orderings, once the analysis is reused (the ordering may then be expensive): what it still affects per problem is
   the numeric factorization (ND 2.1e8 flops, 0.14 s; AMD 7e7, 0.09 s) and the rows per contact (sweeps, contact
   blocks; ND ~100, AMD 4348). Ideas: choose among candidates (ND with other leaf sizes, METIS with several trials) by
