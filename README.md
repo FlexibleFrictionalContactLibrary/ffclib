@@ -149,6 +149,49 @@ above are these residuals unscaled: the stationarity is the balance, the zero ro
 membership and complementarity the contacts. An interior point method stops with r_c·u_c ≈ gap/nc at every contact,
 so the contact error ≈ √(gap/(nc ρ_c)) falls only with the square root of the gap.
 
+## File format
+
+An ffclib file is fclib's HDF5 file of a global problem plus the optional compliance `/fclib_global/C`; `FORMAT.md`
+documents every dataset. In short:
+
+```
+/fclib_global/spacedim                          int: 3
+/fclib_global/M  H  G  C                        matrix groups: M (nv × nv), H (nv × 3nc), G (nv × nb), C (nb × nb)
+/fclib_global/vectors/f  w  mu  b               f (nv), w (3nc), μ (nc), b (nb)
+/fclib_global/info/title  description  math_info
+/solution/v  l  u  r                            v (nv), λ (nb), u = Hᵀv + w (3nc), r (3nc)
+/guesses/number_of_guesses, /guesses/1, …       each as /solution
+```
+
+λ is stored as **`l`**: that is fclib's name (`struct fclib_solution`), and fclib's reader requires it whenever G
+exists. In C++ it is `Solution::lambda`.
+
+**Sparse matrices.** A matrix is a group of the fields of CSparse's `struct cs`, which fclib writes one dataset per
+field. `nz` selects the storage; indices are 0-based, 32-bit ints:
+
+| dataset | compressed columns, CSC (`nz = −1`) | compressed rows, CSR (`nz = −2`) | triplets, COO (`nz ≥ 0`) |
+|---|---|---|---|
+| `m`, `n` | rows, columns | rows, columns | rows, columns |
+| `nz` | −1 | −2 | number of triplets |
+| `nzmax` | length of `i`, `x` (≥ `p[n]`) | length of `i`, `x` (≥ `p[m]`) | capacity (≥ `nz`) |
+| `p` | column pointers, n + 1 | row pointers, m + 1 | column index of each entry, nz |
+| `i` | row index of each entry | column index of each entry | row index of each entry, nz |
+| `x` | values | values | values, nz |
+
+In CSC the entries of column j are k = `p[j]`, …, `p[j+1] − 1`, at row `i[k]` with value `x[k]`; CSR is the same with
+rows and columns exchanged (the CSC arrays of Aᵀ). CSC and triplets are CSparse's forms; CSR is fclib's addition.
+For example
+
+```
+    ⎡1 0 4 0⎤
+A = ⎢0 2 0 0⎥   CSC: nz = −1, p = [0 2 3 5 6],  i = [0 2 1 0 2 2], x = [1 3 2 4 5 6]
+    ⎣3 0 5 6⎦   CSR: nz = −2, p = [0 2 3 6],    i = [0 2 1 0 2 3], x = [1 4 2 3 5 6]
+                COO: nz = 6,  p = [0 0 1 2 2 3], i = [0 2 1 0 2 2], x = [1 3 2 4 5 6]   (nzmax = 6 in all three)
+```
+
+ffclib writes CSC (sorted, no duplicates, `nzmax = p[n]`) and reads all three (duplicates summed). For triplets it
+follows CSparse (row `i`, column `p`); the comment in fclib's `struct fclib_matrix` says the opposite (`FORMAT.md`).
+
 ## Build and install
 
 Needs a C++17 compiler, CMake ≥ 3.21 (≥ 3.28 keeps the dependencies' own install rules out) and, for Clarabel,
