@@ -1,4 +1,4 @@
-# Status and next steps (2026-11-20)
+# Status and next steps (2026-12-09)
 
 ## Done
 
@@ -26,7 +26,7 @@
   relative to the objective 6.9e4). The user plans to change ConicXX's stopping test to infinity norms.
 - CardilloCxx's `tests/test_ffclib_export.cpp` (fetches ffclib `main`) calls `errors(pb, r, lambda)` and compares
   `coulomb` with max(engine Coulomb, bilateral) and a contact shift: needs `errors(pb, sol)` and direct comparisons.
-- 2026-11-20: `cmake/Dependencies.cmake`: Eigen and HDF5 from an installation or fetched (Eigen 3.4.0; HDF5 1.14.6
+- 2026-11-20: `cmake/Dependencies.cmake`: Eigen and HDF5 from an installation or fetched (Eigen 3.4.0, since 2026-12-09 Eigen 5.0.1; HDF5 1.14.6
   tarball with SHA256, static, PIC, with zlib 1.3.1 that HDF5 fetches itself). Eigen's build tree in the user package
   registry broke a remote configure that had failed at HDF5 before; the search now ignores the registry and a fetched
   Eigen no longer registers itself (CMP0090).
@@ -205,28 +205,86 @@ Solver improvements, after the current changes have landed (user, 2026-12-03):
   a cost model from the symbolic analysis only (fill plus mean depth of the velocity rows); weight the velocity rows
   by the contacts that hit them (pattern of H) and keep them high in the tree. Expected gain small (~0.1 s per step);
   the reuse itself is the large one.
-- `MultifrontalLDLT`: not for speed here (see above); for rows without compliance (item 4 below).
+- `MultifrontalLDLT`: not for speed here (see above), and not needed for rows without compliance either (section of
+  2026-12-09).
 
 Open questions for the user:
 - Drop tolerance for Y rows (relative to the column): the exact test keeps round-off rows (AMD slinky 3266 vs 964 with
   the old 1e-12 rule); effect with ND not measured.
 
+## Rows without compliance, blocked contacts, Eigen 5 (2026-12-09)
+
+The new problems in `ffclib-library/Global/CardilloCxx/` (cardhouse, chain_fountain, chute, cilia_walker, domino,
+leaning_tower, printer3d, rubber_band, slinky, stacked_spheres, strandbeest) contain rows with C_kk = 0 ("perfect"):
+chain_fountain 795, strandbeest 48, cilia_walker 156, printer3d 230 per step. K is nonsingular in all of them.
+- Zero pivots (cilia_walker every step, printer3d every step): nested dissection puts a perfect row before **all** of
+  its velocities (cilia_walker 3, printer3d 62–91 rows); its row of L is then empty and d_k = −C_kk = 0 exactly. Before
+  only some of them (chain_fountain 312 rows) it worked, d_k < 0, but that is no guarantee. Not singularity, not
+  rounding.
+- Fix (implemented 2026-12-09, below; prototype `reports/LaTeX/data/perfect_rows/moved_and_mf.patch`): the **moved ordering**, ND with each perfect row
+  moved right behind its last velocity. If G restricted to the perfect rows has full column rank, every leading block
+  of the permuted K has inertia (velocities, bilateral rows), so the LDLᵀ with 1×1 pivots exists, d > 0 on velocities
+  and d < 0 on bilateral rows: an inertia check (count of d ≤ 0 on velocities or d ≥ 0 on bilateral rows) reports
+  redundant perfect rows instead of a meaningless "zero pivot". Keeps the elimination tree, the diagonal D, the paths
+  of Y_c and the GPU's 1×1 pivots. Measured (one step per scene): every scene factorizes; nnz L and rows per contact
+  equal to ND where nothing moves, chain_fountain nnz L 9,436 vs 13,066 and 34.8 vs 36.3 rows per contact,
+  strandbeest nnz L +7 % with equal rows; sweeps equally fast.
+- `MultifrontalLDLT` (Eigen master, ported into the prototype: 2×2 blocks diagonalized by a 2×2 rotation, rows of Y_c
+  by a reach over L's graph plus partner rows) also factorizes every scene but with up to 30× more nnz L and 23× more
+  rows per contact (printer3d 9.6 M / 4,308 rows unscaled), 2×2 pivots even on quasi-definite K (slinky 1,398). With
+  Ruiz equilibration 1.1–11× nnz L; with pivot threshold 1e-6 nearly 1×1 pivots but wrong on printer3d (contact error
+  324). Not needed; report section `sec:perfect`.
+- Equilibration (symmetric Ruiz, D K D): W_cc is invariant in exact arithmetic. Ratio of the largest to the smallest
+  scale factor 1e5 (chain_fountain) to 5e13 (cilia_walker). Not needed by the LDLᵀ in the moved order; useful as a
+  diagnostic of badly chosen units. Eigen has only the unsupported `IterScaling` (unsymmetric API).
+- **Blocked contacts**: W_cc = 0 when H_c lies in the range of the perfect rows (both bodies welded together). Only
+  printer3d has them: 152 contacts in 49 of 50 steps, λ_max(W_cc)/λ_max(H_cᵀM⁻¹H_c) ≤ 1.8e-16 in magnitude, every
+  other contact of all scenes ≥ 1.1e-2 (M is diagonal in all 550 files). Cause on the CardilloCxx side (collision
+  filter of beam hulls), see `printer3d_blocked_contacts.md`.
+  Their ρ_c is the inverse of rounding noise; the result of the step depends on it (printer3d_017409: 1.6e-4 vs 4.2e-5).
+- Eigen 5 (uncommitted): `cmake/Dependencies.cmake` requests Eigen3 5 (accepts every 5.x) or fetches 5.0.1 with
+  `EIGEN_BUILD_CMAKE_PACKAGE`; `ffclibConfig.cmake.in` `find_dependency(Eigen3 5)`; README. ConicXX calls
+  `find_package(Eigen3 3.4)` unconditionally and took the system's 3.4 next to ours: `cmake/ConicSolvers.cmake` hands
+  it ffclib's target through an empty package configuration in the build tree. Upstream fix for ConicXX:
+  `if(NOT TARGET Eigen3::Eigen) find_package(Eigen3 ...)`. Builds warning-free; tests as before (test_conic's SCS
+  reduced dual bound: fixed, see below).
+- `ffclib_solve` (uncommitted): exceptions end in a message and exit status 1 instead of a core dump (uncaught zero
+  pivot on cilia_walker); invalid usage, also an invalid number, exit status 2.
+- Implemented (uncommitted, user 2026-12-09):
+  - `LdltFactor`: the moved ordering (rows of zero diagonal behind their last neighbour with a nonzero diagonal; rows
+    behind the same velocity in their order in K: chain_fountain 34.8 instead of 38.9 rows per contact in their ND
+    order). All 300 files of the six scenes with bilateral rows factorize.
+  - Blocked contacts: `SchurComplement::delassusBlock()` throws (std::invalid_argument, "possibly ill-posed") if
+    λ_max(W_cc) < √ε λ_max(H_cᵀ diag(M)⁻¹ H_c) (user: diag(M) instead of M, since M⁻¹H is dense for a non-diagonal
+    M; rejected: the size of the terms of W_cc, Σ_j |D_jj⁻¹| y_cj y_cjᵀ, which needs an extra output of
+    `LdltFactor::forward`, and a constant, which depends on the units). The reference is `freeContactRho()`
+    (error.hpp; ρ_c^free = 1/λ_max(H_cᵀ diag(M)⁻¹ H_c), each entry a merge of two columns of H_c), computed once in
+    the constructor of `SchurComplement`; the test is λ_max(W_cc) ρ_c^free < √ε. At most 6 % of the setup
+    (factorization and blocks; slinky, `perfect_rows/block_cost.txt`). Open (user, 2026-12-09): use ρ^free as the
+    error's weight instead of contactRho() (no factorization, but a different measure). On
+    all 550 files of the 11 scenes: exactly the 49 printer3d steps; ratio ≥ 1.1e-2 for every other contact, ≤ 1.8e-16
+    in magnitude for the 152 blocked ones (`reports/LaTeX/data/perfect_rows/beta_diag.txt`).
+  - `kktMatrix()` public in `schur.hpp` (used by the report's drivers).
+  - `test_conic`: balance and bilateral bound 10 × the native tolerance (measured up to 1.4e-9 at 1e-9, SCS reduced
+    dual); failure messages print the errors.
+  - Tests: `test_ordering` (held chain: fails without the move; perfect-row KKT in every ordering, with the signs of
+    D of the proposition), `test_error` (welded pair: blocked, compliant, against the ground).
+- Removed again (user, 2026-12-09: they only diagnose bad inputs and enlarge the source): Ruiz equilibration
+  (`ruizScaling()`, `ffclib_solve --equilibration`), the sign check of D and the size (cancellation) test of the
+  pivots of rows without compliance. Findings and code: `removed_checks.md`. Consequence: redundant rows without
+  compliance are reported only through an exactly zero pivot.
+- Scaling W and the percussions (one factor per contact, the only scaling that keeps the cones) leaves the Schur
+  Gauss–Seidel iterates unchanged (per-contact steps ρ_c; report sec:equil). Clarabel and SCS equilibrate by
+  default; QOCO's `ruiz_iters` defaults to 0 and ffclib leaves it: worth a try (open).
+
+## Next steps
 
 1. cuOpt on bwUniCluster (build on a GPU node with `-DFFCLIB_WITH_CUOPT=ON`; `test_conic` then runs it).
 2. CardilloCxx export follows the new format (no metadata, no shift, `.hdf5`, ffclib names); then re-export domino
    and slinky into ffclib-library and update its README.
 3. More solvers (the user's plan); the benchmark from `extras/` on top of the new library.
-4. Rows without compliance in `SchurComplement` (2026-11-30): K = [M, G; Gᵀ, −C] is nonsingular if those rows are
-   not redundant, but `SimplicialLDLT` (fill-reducing ordering fixed in advance, 1×1 pivots only) fails with a zero
-   pivot if the ordering eliminates such a row before its velocities. No regularization Δ (user: it changes the
-   measure and hides blocked contacts). Intended fix: Eigen's `MultifrontalLDLT` (1×1 and 2×2 Bunch–Kaufman-type
-   pivots, pivots delayed to the parent front, so every nonsingular K factorizes; inertia via `numPositive`/
-   `numNegative`/`numZero` detects redundant rows), added to Eigen `master` on 2026-11-14 (6fe9880c), in no release
-   yet (latest 5.0.1, 2025-11-08; ffclib uses 3.4). Switch once a release has it. Then W_cc = Y_cᵀ D⁻¹ Y_c with 2×2
-   blocks in D; the per-contact path along the elimination tree must be rechecked (L_{k+1,k} = 0 at a 2×2 block,
-   value-dependent permutation; a search over L's pattern is robust); equilibrate K first (its pivot tests are not
-   scale invariant). Not needed for the current problems (all rows compliant, K quasi-definite). Open in any case: a
-   rule for contacts that the rows block completely (W_cc = 0 up to rounding).
+4. Rows without compliance: re-export printer3d after the CardilloCxx fix of its collision filter
+   (`printer3d_blocked_contacts.md`).
 
 ## Open questions for the user
 

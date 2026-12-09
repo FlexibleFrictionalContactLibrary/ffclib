@@ -2,7 +2,10 @@
 //   1. every ordering is a permutation (random graph, disconnected graph, a single vertex, empty);
 //   2. a chain (stiffChain's KKT matrix): nested dissection keeps the elimination tree low, AMD makes it a path;
 //   3. LdltFactor in every ordering: solve and the forward substitution Y^T D^-1 Y = B^T A^-1 B against dense
-//      references, for a positive definite and a quasi-definite (KKT) matrix;
+//      references, and the signs of D, for a positive definite matrix, a quasi-definite (KKT) matrix and a KKT matrix
+//      with rows without compliance (zero diagonal, moved behind their velocities);
+//   4. a chain of masses, each held by a row without compliance (degree one, so minimum degree eliminates it before
+//      its velocity): factorized in every ordering;
 // METIS is tested where it was built (FFCLIB_WITH_METIS), skipped otherwise.
 
 #include <algorithm>
@@ -99,7 +102,7 @@ void testFactor() {
     const ffclib::Problem pb = test::randomRecord(6, 8, 10, true, true, 5).problem;
     ffclib::Problem compliant = pb;  // every row compliant: K quasi-definite, every ordering has 1 x 1 pivots
     for (int k = 0; k < compliant.nb(); ++k) compliant.C.coeffRef(k, k) += 1;
-    const std::vector<std::pair<ffclib::CSC, std::string>> matrices = {{ffclib::CSC(pb.M.triangularView<Eigen::Lower>()), "M"}, {kkt(compliant), "KKT"}};
+    const std::vector<std::pair<ffclib::CSC, std::string>> matrices = {{ffclib::CSC(pb.M.triangularView<Eigen::Lower>()), "M"}, {kkt(compliant), "KKT"}, {kkt(pb), "KKT with rows without compliance"}};
     std::mt19937 gen(7);
     std::uniform_real_distribution<double> u(-1, 1);
     for (const auto& [ordering, name] : orderings())
@@ -110,6 +113,9 @@ void testFactor() {
             const ffclib::Vector x = ffclib::Vector::NullaryExpr(n, [&] { return u(gen); });
             const ffclib::Vector reference = dense.lu().solve(x);
             expect((factor.solve(x) - reference).lpNorm<Eigen::Infinity>() < 1e-10, name + ", " + what + ": solve");
+            bool signs = true;  // D_kk > 0 on rows with a positive diagonal entry, < 0 on the others
+            for (int i = 0; i < n; ++i) signs = signs && (dense(i, i) > 0) == (factor.inverseD()[factor.permutation()[i]] > 0);
+            expect(signs, name + ", " + what + ": the signs of D are those of the blocks");
 
             // B: the contact columns of H, padded with zero rows to n (rows beyond B are zero).
             const Eigen::MatrixXd Hdense = Eigen::MatrixXd(pb.H);
@@ -132,11 +138,37 @@ void testFactor() {
         }
 }
 
+// Masses 1 .. n in a line, mass i held by the row without compliance v_i (G = e_i) and joined to mass i + 1 by a
+// compliant spring row v_{i+1} - v_i (C = 0.5). The holding rows have one neighbour each: minimum degree (AMD, and the
+// leaves of nested dissection) eliminates them first, which without moving them gives zero pivots.
+void testHeldChain() {
+    const int n = 8, rows = 2 * n - 1;
+    std::vector<Eigen::Triplet<double>> t;
+    for (int i = 0; i < n; ++i) {
+        t.emplace_back(i, i, 1.0 + i);
+        t.emplace_back(n + i, i, 1.0);  // holding row of mass i
+    }
+    for (int i = 0; i + 1 < n; ++i) {
+        t.emplace_back(2 * n + i, i, -1.0);  // spring between mass i and i + 1
+        t.emplace_back(2 * n + i, i + 1, 1.0);
+        t.emplace_back(2 * n + i, 2 * n + i, -0.5);
+    }
+    ffclib::CSC K(n + rows, n + rows);
+    K.setFromTriplets(t.begin(), t.end());
+    const Eigen::MatrixXd dense = Eigen::MatrixXd(ffclib::CSC(K.selfadjointView<Eigen::Lower>()));
+    const ffclib::Vector x = ffclib::Vector::LinSpaced(n + rows, -1, 1);
+    for (const auto& [ordering, name] : orderings()) {
+        const ffclib::LdltFactor factor(K, ordering);
+        expect((factor.solve(x) - dense.lu().solve(x)).lpNorm<Eigen::Infinity>() < 1e-12, name + ": a chain held by rows without compliance");
+    }
+}
+
 }  // namespace
 
 int main() {
     testPermutations();
     testChainHeight();
     testFactor();
+    testHeldChain();
     return test::finish("test_ordering");
 }

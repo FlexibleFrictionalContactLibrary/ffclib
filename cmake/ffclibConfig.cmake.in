@@ -1,7 +1,7 @@
 @PACKAGE_INIT@
 
 include(CMakeFindDependencyMacro)
-find_dependency(Eigen3 3.4 NO_MODULE)
+find_dependency(Eigen3 5 NO_MODULE)
 # A static ffclib hands HDF5 on to its users; a shared one carries it.
 if(NOT @FFCLIB_SHARED@)
     find_dependency(HDF5 COMPONENTS C)

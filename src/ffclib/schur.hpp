@@ -28,8 +28,8 @@
 // W_cc = Hh_c^T K^-1 Hh_c (3 x 3, Hh_c the three columns of contact c), is what contactRho() (error.hpp) needs. W
 // itself is dense and never formed.
 //
-// Computation. K is factorized once, P K P^T = L D L^T (P a fill-reducing permutation, ordering.hpp; L unit lower
-// triangular, D diagonal; LdltFactor). Then K^-1 = P^T L^-T D^-1 L^-1 P, so
+// Computation. K is factorized once, P K P^T = L D L^T (P a fill-reducing permutation, ordering.hpp, with the rows
+// without compliance moved, see Factorization below; L unit lower triangular, D diagonal; LdltFactor). Then K^-1 = P^T L^-T D^-1 L^-1 P, so
 //
 //   W_cc = Y_c^T D^-1 Y_c = sum_j D_jj^-1 y_cj y_cj^T,     Y_c = L^-1 P Hh_c in R^(n x 3),
 //
@@ -53,18 +53,44 @@
 // so with t = D^-1 Y r (one vector of length nv + nb) a single contact reads u_c = q_c + Y_c^T t and a change dr_c
 // of its percussion updates t += D^-1 Y_c dr_c, both on the rows of Y_c only (schur_gauss_seidel.hpp).
 //
-// Factorization. K is nonsingular if the rows without compliance (C_kk = 0) are not redundant (G^T M^-1 G + C
-// positive definite). With C positive definite (every row compliant, all current problems) K is also
-// quasi-definite, so L D L^T with 1 x 1 pivots exists for every symmetric ordering. A row without compliance has a
-// zero diagonal entry: if the fill-reducing ordering eliminates it before the velocities it couples to, its pivot
-// is zero although K is nonsingular, and the constructor throws (status.md: 2 x 2 pivots would avoid it).
+// Factorization. K is nonsingular iff G^T M^-1 G + C is positive definite; with C diagonal: iff the columns of G of
+// the rows without compliance (C_kk = 0) are linearly independent. With every row compliant K is quasi-definite and
+// L D L^T with 1 x 1 pivots exists in every symmetric ordering. A row without compliance has a zero diagonal entry, so
+// its pivot D_kk is only the sum of the updates of the rows eliminated before it: if the fill-reducing ordering puts
+// it before all of its velocities, D_kk = 0 exactly although K is nonsingular. LdltFactor therefore moves every row
+// with a zero diagonal entry directly behind the last of its velocities. In that order every leading block of
+// P K P^T is nonsingular, so the factorization exists for every nonsingular K with C diagonal. Redundant rows without
+// compliance (K singular) stop it only if a pivot is exactly zero; otherwise their pivots are rounding noise and W is
+// meaningless.
+//
+// Blocked contacts. If the columns of H_c lie in the span of the columns of G of the rows without compliance, these
+// rows fix the contact's relative velocity (its two sides are joined rigidly): W_cc = 0, every r_c in the cone is
+// balanced by the rows, and r_c is not determined. Numerically W_cc is then rounding noise, and so is
+// rho_c = 1 / lambda_max(W_cc). W_cc has the units of the problem (velocity per percussion), so "zero" needs a
+// reference of the same units: the mobility of the contact without bilateral rows, H_c^T M^-1 H_c. The rows only take
+// mobility away, lambda_max(W_cc) <= lambda_max(H_c^T M^-1 H_c) (error.hpp: W_cc is H_c^T M^-1 H_c minus a positive
+// semidefinite term). The reference replaces M by its diagonal, which keeps it sparse and cheap (M^-1 H_c would be
+// dense for a non-diagonal M). For a diagonal M the two agree; otherwise x^T M x <= k x^T diag(M) x for all x
+// (Gershgorin, k the largest number of nonzeros in a row of M) bounds the reference by k times the exact one, so the
+// test below fires only if the ratio with M itself is below k sqrt(eps). With
+// rho_c^free = 1 / lambda_max(H_c^T diag(M)^-1 H_c) (freeContactRho(), error.hpp, computed once in the constructor),
+// delassusBlock() throws if
+//
+//   lambda_max(W_cc) rho_c^free < sqrt(eps)       (eps the machine epsilon).
+
 namespace ffclib {
 
-// P A P^T = L D L^T of a symmetric matrix A with a nonsingular D (positive definite or quasi-definite A) in the given
-// ordering, and forward substitutions of sparse right-hand sides along the elimination tree of L.
+// K = [M, G; G^T, -C] of a problem, lower triangle (what SchurComplement factorizes).
+CSC kktMatrix(const Problem& pb);
+
+// P A P^T = L D L^T of a symmetric matrix A of the form of K (M positive definite, C positive semidefinite and
+// diagonal; A = M alone is a special case). The fill-reducing ordering is used as given, except that every row with a
+// zero diagonal entry is moved directly behind the last of its neighbours with a nonzero diagonal entry, as described
+// above for K. Forward substitutions of sparse right-hand sides follow the elimination tree of L.
 class LdltFactor {
    public:
-    // A by its lower triangle. Throws std::invalid_argument if a pivot is zero.
+    // A by its lower triangle. Throws std::invalid_argument if a pivot is zero (for K: redundant rows without
+    // compliance).
     LdltFactor(const CSC& lowerA, Ordering ordering);
 
     // Y = L^-1 P B on its nonzero rows: `rows` (indices of P A P^T, ascending) and `values` (row k: row rows[k] of Y).
@@ -107,14 +133,14 @@ class LdltFactor {
 
 class SchurComplement {
    public:
-    // Factorizes K. Throws std::invalid_argument if a pivot is zero (possible only with rows without compliance).
+    // Factorizes K. Throws std::invalid_argument if a pivot is zero (LdltFactor: redundant rows without compliance).
     explicit SchurComplement(const Problem& pb, Ordering ordering = Ordering::NestedDissection);
 
     using Columns = LdltFactor::Columns;
 
-    // W_cc of contact c (zero if H_c = 0); with `Y`, also Y_c on its nonzero rows (indices of P K P^T). Uses a
-    // workspace of the object: not thread safe.
-    Eigen::Matrix3d delassusBlock(int c, Columns* Y = nullptr) { return m_factor.forward(m_pb.H, 3 * c, 3, Y); }
+    // W_cc of contact c (zero if H_c = 0); with `Y`, also Y_c on its nonzero rows (indices of P K P^T). Throws
+    // std::invalid_argument for a blocked contact (see above). Uses a workspace of the object: not thread safe.
+    Eigen::Matrix3d delassusBlock(int c, Columns* Y = nullptr);
 
     const LdltFactor& factor() const { return m_factor; }
     const Vector& inverseD() const { return m_factor.inverseD(); }  // D^-1, rows of P K P^T
@@ -127,6 +153,7 @@ class SchurComplement {
    private:
     const Problem& m_pb;
     LdltFactor m_factor;
+    Vector m_freeRho;  // freeContactRho(), the reference of the blocked-contact test; empty without bilateral rows
 };
 
 }  // namespace ffclib

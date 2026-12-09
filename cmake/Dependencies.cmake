@@ -1,4 +1,4 @@
-# Eigen and HDF5: a parent project's targets, an installation, or fetched (Eigen 3.4.0 header-only; HDF5 1.14.6
+# Eigen and HDF5: a parent project's targets, an installation, or fetched (Eigen 5.0.1 header-only; HDF5 1.14.6
 # with zlib, built as static libraries). Settings for the fetched dependencies are normal variables of this
 # directory scope, so they do not leak into the cache of a parent project.
 include(FetchContent)
@@ -26,13 +26,19 @@ endif()
 # ignores the registry, so stale entries of other build trees do no harm.
 set(CMAKE_POLICY_DEFAULT_CMP0090 NEW)
 set(CMAKE_EXPORT_PACKAGE_REGISTRY OFF)
+# Eigen 5 (semantic versioning since 5.0.0): a request for major version 5 accepts every 5.x, not 3.4. Dependencies
+# that search Eigen themselves (ConicXX) are handed this Eigen3::Eigen in cmake/ConicSolvers.cmake.
 if(NOT TARGET Eigen3::Eigen)
-    find_package(Eigen3 3.4 QUIET NO_MODULE NO_CMAKE_PACKAGE_REGISTRY NO_CMAKE_SYSTEM_PACKAGE_REGISTRY)
+    find_package(Eigen3 5 QUIET NO_MODULE NO_CMAKE_PACKAGE_REGISTRY NO_CMAKE_SYSTEM_PACKAGE_REGISTRY)
     if(NOT Eigen3_FOUND)
-        message(STATUS "ffclib: Eigen3 not found, fetching Eigen 3.4.0")
+        message(STATUS "ffclib: Eigen3 5 not found, fetching Eigen 5.0.1")
         set(EIGEN_BUILD_DOC OFF)
         set(EIGEN_BUILD_PKGCONFIG OFF)
-        FetchContent_Declare(Eigen3 GIT_REPOSITORY https://gitlab.com/libeigen/eigen.git GIT_TAG 3.4.0 GIT_SHALLOW TRUE)
+        set(EIGEN_BUILD_TESTING OFF)
+        # Eigen >= 5.0 installs its CMake package only when this is on (default: top-level project only); an
+        # installed ffclib needs it (ffclibConfig.cmake: find_dependency(Eigen3)).
+        set(EIGEN_BUILD_CMAKE_PACKAGE ON)
+        FetchContent_Declare(Eigen3 GIT_REPOSITORY https://gitlab.com/libeigen/eigen.git GIT_TAG 5.0.1 GIT_SHALLOW TRUE)
         FetchContent_MakeAvailable(Eigen3)
         # A fetched Eigen's headers are system headers (an installed one is already).
         get_target_property(_ffclib_eigen_include_dirs eigen INTERFACE_INCLUDE_DIRECTORIES)

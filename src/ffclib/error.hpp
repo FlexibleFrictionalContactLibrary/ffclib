@@ -34,15 +34,22 @@ struct Errors {
 // the contact's three force directions. The bracket M^-1 - M^-1 G S^-1 G^T M^-1 is (K^-1)_vv, the top left nv x nv
 // block of K^-1 with K = [M, G; G^T, -C], so W_cc = Hh_c^T K^-1 Hh_c with Hh_c = [H_c; 0], which is how it is
 // evaluated (schur.hpp). rho_c is the inverse of the contact's largest mobility with the bilateral rows acting; 0 for
-// contacts with W_cc = 0, which the errors skip (H_c = 0: the contact acts on no velocity). The weight of the contact
-// error, and the scale of the contact rows of the conic solvers
-// (cone_program.hpp). Factorizes K = [M, G; G^T, -C] once; throws std::invalid_argument if that fails (schur.hpp).
+// contacts with H_c = 0 (the contact acts on no velocity), which the errors skip. The weight of the contact error, and
+// the scale of the contact rows of the conic solvers (cone_program.hpp). Factorizes K = [M, G; G^T, -C] once; throws
+// std::invalid_argument for a zero pivot (redundant rows without compliance) or a contact blocked by the rows
+// (W_cc = 0 up to rounding: the problem is possibly ill-posed), schur.hpp.
 Vector contactRho(const Problem& pb);
+
+// rho_c^free = 1 / lambda_max(H_c^T diag(M)^-1 H_c) per contact: as contactRho() without the bilateral rows and with M
+// replaced by its diagonal (exact for a diagonal M), 0 for H_c = 0. No factorization; the reference of the
+// blocked-contact test (schur.hpp).
+Vector freeContactRho(const Problem& pb);
 
 // Maximum that keeps NaN (std::max may drop it), for errors accumulated over rows or contacts.
 double nanMax(double a, double b);
 
-// The largest eigenvalue of a symmetric 3 x 3 matrix (of W_cc: rho_c = 1 / largestEigenvalue(W_cc) if positive).
+// The largest eigenvalue of a symmetric 3 x 3 matrix (of W_cc: rho_c = 1 / largestEigenvalue(W_cc) if positive). Reads
+// only the lower triangle (SelfAdjointEigenSolver).
 double largestEigenvalue(const Eigen::Matrix3d& A);
 
 // The errors of `candidate`, with rho_c = contactRho(pb) computed here (one factorization of the problem's KKT

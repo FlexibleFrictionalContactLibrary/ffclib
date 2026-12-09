@@ -65,8 +65,16 @@ if(FFCLIB_WITH_CONICXX)
     set(CONICXX_BUILD_EXAMPLES OFF)
     set(CONICXX_BUILD_BENCHMARKS OFF)
     set(CONICXX_INSTALL OFF)
+    # ConicXX calls find_package(Eigen3 3.4) without looking for an existing Eigen3::Eigen and would take a second
+    # Eigen (e.g. the system's 3.4) next to ffclib's Eigen 5. An empty package configuration in the build tree,
+    # compatible with every requested version, hands it ffclib's target instead.
+    set(_ffclib_eigen3_dir ${CMAKE_CURRENT_BINARY_DIR}/ffclib_eigen3)
+    file(WRITE ${_ffclib_eigen3_dir}/Eigen3Config.cmake "# Eigen3::Eigen is ffclib's target.\n")
+    file(WRITE ${_ffclib_eigen3_dir}/Eigen3ConfigVersion.cmake "set(PACKAGE_VERSION_COMPATIBLE TRUE)\n")
+    set(Eigen3_DIR ${_ffclib_eigen3_dir})
     FetchContent_Declare(conicxx GIT_REPOSITORY https://github.com/ConicXX/ConicXX.git GIT_TAG bba8063b964fb2c7e97986520aa3336901634f07 ${_ffclib_exclude})
     FetchContent_MakeAvailable(conicxx)
+    unset(Eigen3_DIR)
     target_sources(ffclib PRIVATE src/ffclib/solver/conic/conicxx.cpp)
     target_link_libraries(ffclib PRIVATE conicxx::conicxx)
     target_compile_definitions(ffclib PUBLIC FFCLIB_WITH_CONICXX)

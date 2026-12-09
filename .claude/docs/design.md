@@ -45,11 +45,16 @@ S = GᵀM⁻¹G + C, evaluated as H_cᵀ(K⁻¹)_vvH_c = Ĥ_cᵀK⁻¹Ĥ_c (no M
 eliminated (user, 2026-11-30; `schur.hpp` from the branch `schur-newton-solvers`, one factorization of
 K = [M, G; Gᵀ, −C]): the mobility the contact actually has, joints included; H_cᵀM⁻¹H_c, which ignores the joints,
 overstates it on slinky, net_detailed and net_wires by a factor 3…20 (median 6–8; domino has no bilateral rows,
-identical). Contacts with W_cc = 0 get ρ_c = 0 and are skipped (a rule for contacts that the rows block completely
-is open, status.md). No regularization of the
-rows without compliance (user): it would change the measure, and for a completely blocked contact it would turn
-W_cc = 0 into a tiny W_cc, i.e. a huge ρ_c that hides its percussion errors; all current problems have compliant
-rows only (C_kk > 0), and a K that cannot be factorized throws. ρ_c belongs to the error measure (the benchmark),
+identical). Contacts with H_c = 0 get ρ_c = 0 and are skipped. A contact that the rows block completely (W_cc = 0
+up to rounding: λ_max(W_cc) < √ε λ_max(H_cᵀ diag(M)⁻¹ H_c), the mobility without bilateral rows with M replaced by its
+diagonal, since M⁻¹H is dense for a non-diagonal M; W_cc has units, so a constant threshold would depend on the
+producer's units: legitimate λ_max(W_cc) 0.36…1.8e7, printer3d's noise up to 9.5e-11) throws with the hint that the
+problem is possibly ill-posed (user, 2026-12-09: almost always a modeling error, e.g. printer3d). No regularization
+of the rows without compliance (user): it would change the measure, and for a completely blocked contact it would turn
+W_cc = 0 into a tiny W_cc, i.e. a huge ρ_c that hides its percussion errors. Rows without compliance: the LDLᵀ moves
+each behind its last velocity (exists for non-redundant rows; user, 2026-12-09; report sec:perfect); a zero pivot
+throws. No checks of the pivots' signs or sizes and no equilibration in the library: they only diagnose bad inputs
+(user, 2026-12-09; `removed_checks.md`). ρ_c belongs to the error measure (the benchmark),
 not to the solvers: every solver that does not use it itself computes it before its timing starts (`Result::seconds`); the Schur solvers,
 which use W_cc for their own steps, count it. For FEM-sized problems the factorization of K is the cost of the
 benchmark, accepted (user).

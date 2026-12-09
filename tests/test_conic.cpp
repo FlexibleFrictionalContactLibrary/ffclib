@@ -8,6 +8,7 @@
 //      throws std::invalid_argument). A solver without a solution because of its platform (cuOpt without GPU) is skipped.
 
 #include <cmath>
+#include <cstdio>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -120,17 +121,26 @@ void testConeProgram() {
     expect(maxDiff(sr.v, v) < tol && maxDiff(sr.r, r) < tol && maxDiff(sr.lambda, lambda) < tol, "reduced dual program: the solution from its variables");
 }
 
+// "balance B, bilateral L, convexified X" for the message of a failed test.
+std::string errorText(const ffclib::Errors& e) {
+    char text[128];
+    std::snprintf(text, sizeof text, "balance %.2e, bilateral %.2e, convexified %.2e", e.balance, e.bilateral, e.convexified);
+    return text;
+}
+
 using SolverFunction = ffclib::Result (*)(const ffclib::Problem&, const ffclib::ConicSettings&);
 
 void testSolver(const std::string& name, SolverFunction solve, ffclib::ConicForm form) {
     ffclib::ConicSettings settings;
     settings.form = form;
     settings.atol = settings.rtol = 1e-9;
-    // With data of order one the balance and the bilateral rows (the stationarity and the zero rows of the cone
-    // program) meet the native tolerance; the contact error falls only with the square root of the gap: on the
-    // random problem the interior point methods reach 2e-6 to 2e-5 at native 1e-9 (ConicXX 2e-6, Clarabel 4e-6,
-    // QOCO 2e-5; SCS 3e-14), on the point mass the percussions agree to 1e-6.
-    const double feasibility = settings.atol, pointMassAccuracy = 1e-6, randomAccuracy = 3e-5;
+    // The balance and the bilateral rows (the stationarity and the zero rows of the cone program) meet the native
+    // tolerance up to the size of the data: the solvers test their residuals relative to their (internally scaled)
+    // data, the errors are unscaled infinity norms. On the random problem at native 1e-9: balance up to 1.4e-9 (SCS,
+    // reduced dual), 4e-10 (SCS dual), 2e-10 (QOCO, both duals), 1e-12 and below otherwise; bilateral rows 1e-12 and
+    // below. The contact error falls only with the square root of the gap: the interior point methods reach 6e-7 to
+    // 2e-5 (ConicXX 6e-7 to 3e-6, Clarabel 4e-6, QOCO 2e-5; SCS 3e-11), on the point mass the percussions agree to 1e-6.
+    const double feasibility = 10 * settings.atol, pointMassAccuracy = 1e-6, randomAccuracy = 3e-5;
 
     // Convexified law of the sliding point mass: r = (1.6, -0.8, 0), lambda = 0.2, v = (0.6, 0, 0.3, 0.1).
     ffclib::Result res = solve(test::pointMass(test::kSliding), settings);
@@ -143,7 +153,8 @@ void testSolver(const std::string& name, SolverFunction solve, ffclib::ConicForm
            name + ": point mass, " + res.status);
 
     res = solve(test::feasibleProblem(), settings);
-    expect(res.converged && res.errors.balance < feasibility && res.errors.bilateral < feasibility && res.errors.convexified < randomAccuracy, name + ": random problem, " + res.status);
+    expect(res.converged && res.errors.balance < feasibility && res.errors.bilateral < feasibility && res.errors.convexified < randomAccuracy,
+           name + ": random problem, " + res.status + ", errors " + errorText(res.errors));
 }
 
 #ifdef FFCLIB_WITH_CUOPT

@@ -42,6 +42,36 @@ Vector contactRho(const Problem& pb) {
     return rho;
 }
 
+Vector freeContactRho(const Problem& pb) {
+    const Vector inverseMassDiagonal = pb.M.diagonal().cwiseInverse();
+    // sum_i H_ia diag(M)^-1_i H_ib over the common rows of the columns a and b of H (row indices sorted)
+    auto weightedDot = [&](int a, int b) {
+        double sum = 0;
+        CSC::InnerIterator ia(pb.H, a), ib(pb.H, b);
+        while (ia && ib) {
+            if (ia.row() < ib.row()) {
+                ++ia;
+            } else if (ib.row() < ia.row()) {
+                ++ib;
+            } else {
+                sum += ia.value() * inverseMassDiagonal[ia.row()] * ib.value();
+                ++ia;
+                ++ib;
+            }
+        }
+        return sum;
+    };
+    Vector rho = Vector::Zero(pb.nc());
+    for (int c = 0; c < pb.nc(); ++c) {
+        Eigen::Matrix3d free;  // lower triangle of H_c^T diag(M)^-1 H_c, all that largestEigenvalue() reads
+        for (int a = 0; a < 3; ++a)
+            for (int b = 0; b <= a; ++b) free(a, b) = weightedDot(3 * c + a, 3 * c + b);
+        const double lambdaMax = largestEigenvalue(free);
+        if (lambdaMax > 0) rho[c] = 1 / lambdaMax;
+    }
+    return rho;
+}
+
 Errors errors(const Problem& pb, const Solution& candidate) {
     return errors(pb, candidate, contactRho(pb));
 }

@@ -2,10 +2,15 @@
 // any): balance (momentum units), bilateral rows and contacts with both laws (velocity units), error.hpp.
 //
 //   ffclib_solve FILE [options]     (ffclib_solve --help lists the options)
+//
+// Exit status: 0 converged, 1 not converged or an error (e.g. an unreadable file, a zero pivot of the KKT matrix, a contact
+// blocked by the bilateral rows), 2 invalid usage (also an invalid number).
 
 #include <algorithm>
 #include <cstdio>
+#include <exception>
 #include <functional>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -92,9 +97,13 @@ void printHelp(std::FILE* stream, const char* program) {
                  "  --help                 print this help\n");
 }
 
-}  // namespace
+// An invalid command line (exit status 2).
+struct UsageError : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
 
-int main(int argc, char** argv) {
+// The program; main() turns an exception into a message and exit status 1 (2 for a UsageError).
+int run(int argc, char** argv) {
     for (int i = 1; i < argc; ++i)
         if (std::string(argv[i]) == "--help" || std::string(argv[i]) == "-h") {
             printHelp(stdout, argv[0]);
@@ -136,14 +145,22 @@ int main(int argc, char** argv) {
             printHelp(stderr, argv[0]);
             return 2;
         }
+        // A number that std::stod / std::stoi cannot read (std::invalid_argument, std::out_of_range) is a usage error.
+        auto number = [&](auto convert) {
+            try {
+                return convert(std::string(value));
+            } catch (const std::logic_error&) {
+                throw UsageError("invalid value " + std::string(value) + " for option " + arg);
+            }
+        };
         if (arg == "--solver")
             name = value;
         else if (arg == "--atol")
-            gs.atol = conic.atol = std::stod(value);
+            gs.atol = conic.atol = number([](const std::string& v) { return std::stod(v); });
         else if (arg == "--rtol")
-            gs.rtol = conic.rtol = std::stod(value);
+            gs.rtol = conic.rtol = number([](const std::string& v) { return std::stod(v); });
         else if (arg == "--max-iterations")
-            gs.max_sweeps = conic.max_iterations = std::stoi(value);
+            gs.max_sweeps = conic.max_iterations = number([](const std::string& v) { return std::stoi(v); });
         else if (arg == "--out")
             out = value;
         else if (arg == "--law") {
@@ -160,9 +177,7 @@ int main(int argc, char** argv) {
                 return 2;
             }
             formGiven = true;
-            conic.form = std::string(value) == "dual"           ? ffclib::ConicForm::Dual
-                         : std::string(value) == "reduced-dual" ? ffclib::ConicForm::ReducedDual
-                                                                : ffclib::ConicForm::Primal;
+            conic.form = std::string(value) == "dual" ? ffclib::ConicForm::Dual : std::string(value) == "reduced-dual" ? ffclib::ConicForm::ReducedDual : ffclib::ConicForm::Primal;
         } else if (arg == "--ordering") {
             if (std::string(value) != "amd" && std::string(value) != "nd" && std::string(value) != "metis") {
                 std::fprintf(stderr, "unknown ordering %s\n\n", value);
@@ -171,7 +186,7 @@ int main(int argc, char** argv) {
             }
             ordering = std::string(value) == "amd" ? ffclib::Ordering::AMD : std::string(value) == "metis" ? ffclib::Ordering::METIS : ffclib::Ordering::NestedDissection;
         } else if (arg == "--relaxation")
-            gs.relaxation = std::stod(value);
+            gs.relaxation = number([](const std::string& v) { return std::stod(v); });
         else {
             std::fprintf(stderr, "unknown option %s\n\n", arg.c_str());
             printHelp(stderr, argv[0]);
@@ -257,4 +272,20 @@ int main(int argc, char** argv) {
         ffclib::write(out, solved);
     }
     return res.converged ? 0 : 1;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    try {
+        return run(argc, argv);
+    } catch (const UsageError& e) {
+        std::fprintf(stderr, "%s\n\n", e.what());
+        printHelp(stderr, argv[0]);
+        return 2;
+    } catch (const std::exception& e) {
+        std::fflush(stdout);
+        std::fprintf(stderr, "error: %s\n", e.what());
+        return 1;
+    }
 }

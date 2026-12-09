@@ -126,9 +126,13 @@ W_cc = H_cᵀ (K⁻¹)_vv H_c = Ĥ_cᵀ K⁻¹ Ĥ_c,     Ĥ_c = [H_c; 0] ∈ ℝ
 ```
 
 which is how the code evaluates it: `contactRho()` factorizes K once (LDLᵀ, `schur.hpp`) and forms neither M⁻¹ nor S.
-The LDLᵀ with 1×1 pivots exists for compliant rows; perfect rows work unless the fill-reducing ordering puts one before
-its velocities (all current problems have compliant rows). Contacts with W_cc = 0 are skipped. The solvers compute ρ
-outside their timing, as part of the error, not of the solve.
+The LDLᵀ uses 1×1 pivots in a fill-reducing ordering in which every perfect row follows its velocities; then it exists
+whenever the perfect rows are not redundant (`schur.hpp`).
+A contact that the perfect rows **block** (its two sides joined rigidly: W_cc = 0, so its percussion is not
+determined) is reported as an error, `std::invalid_argument` with the hint that the problem is possibly ill-posed: the
+test is λ_max(W_cc) < √ε λ_max(H_cᵀ diag(M)⁻¹ H_c), i.e. W_cc against the mobility of the contact without bilateral
+rows, with M replaced by its diagonal (sparse and cheap; equal to M for a diagonal M). Contacts with H_c = 0 are
+skipped. The solvers compute ρ outside their timing, as part of the error, not of the solve.
 
 Every solver returns its own v (the conic solvers their velocity variable in either form, Gauss–Seidel
 M⁻¹(f + Hr + Gλ), the Schur Gauss–Seidel v from K and r); the percussions are the duals of the cone rows (in the dual
@@ -195,8 +199,8 @@ follows CSparse (row `i`, column `p`); the comment in fclib's `struct fclib_matr
 ## Build and install
 
 Needs a C++17 compiler, CMake ≥ 3.21 (≥ 3.28 keeps the dependencies' own install rules out) and, for Clarabel,
-Rust/cargo. Eigen ≥ 3.4 and HDF5 (C; the tests also need its high-level library) are taken from an installation or
-a parent project, otherwise fetched: Eigen 3.4.0, and HDF5 1.14.6 with zlib 1.3.1 built as static libraries that
+Rust/cargo. Eigen 5 and HDF5 (C; the tests also need its high-level library) are taken from an installation or
+a parent project, otherwise fetched: Eigen 5.0.1, and HDF5 1.14.6 with zlib 1.3.1 built as static libraries that
 the shared `libffclib` carries (no system HDF5 or zlib needed). Installing a static ffclib needs an installed HDF5.
 A different HDF5 installation: `-DHDF5_ROOT=<prefix>`.
 

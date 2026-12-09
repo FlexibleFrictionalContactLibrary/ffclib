@@ -3,11 +3,14 @@
 //      condition perturbed alone;
 //   2. NaN in a candidate gives NaN in the errors that use it;
 //   3. a random problem (compliant and perfect rows) against a dense evaluation of the definition, for diagonal
-//      and non-diagonal M.
+//      and non-diagonal M;
+//   4. a contact between two point masses welded by rows without compliance is blocked and reported; with compliant
+//      rows, or against the ground, it is not.
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <stdexcept>
 #include <string>
 
 #include <Eigen/Eigenvalues>
@@ -96,10 +99,58 @@ void testAgainstDense() {
     }
 }
 
+// Two point masses of mass 1 (velocities 0-2 and 3-5) welded by three rows v_2 - v_1 = 0 with compliance
+// `compliance` (0: none), and one frictionless contact: between the two masses (normal along x) or between mass 1 and
+// the ground.
+ffclib::Problem weldedPair(double compliance, bool betweenMasses) {
+    ffclib::Problem pb;
+    pb.M.resize(6, 6);
+    pb.G.resize(6, 3);
+    for (int i = 0; i < 6; ++i) pb.M.insert(i, i) = 1;
+    for (int k = 0; k < 3; ++k) {
+        pb.G.insert(k, k) = -1;
+        pb.G.insert(3 + k, k) = 1;
+    }
+    pb.C.resize(3, 3);
+    if (compliance > 0)
+        for (int k = 0; k < 3; ++k) pb.C.insert(k, k) = compliance;
+    pb.H.resize(6, 3);
+    for (int k = 0; k < 3; ++k) {
+        pb.H.insert(k, k) = -1;
+        if (betweenMasses) pb.H.insert(3 + k, k) = 1;
+    }
+    pb.f = ffclib::Vector::Zero(6);
+    pb.w = ffclib::Vector::Zero(3);
+    pb.b = ffclib::Vector::Zero(3);
+    pb.mu = ffclib::Vector::Zero(1);
+    return pb;
+}
+
+void testBlockedContact() {
+    auto blocked = [](const ffclib::Problem& pb) {
+        try {
+            ffclib::contactRho(pb);
+        } catch (const std::invalid_argument& e) {
+            return std::string(e.what()).find("ill-posed") != std::string::npos;
+        }
+        return false;
+    };
+    expect(blocked(weldedPair(0, true)), "contact between welded masses: blocked, reported as possibly ill-posed");
+    // With compliance c the relative mobility is 2c / (2 + c) against 2 without the rows.
+    const ffclib::Vector rho = ffclib::contactRho(weldedPair(1e-6, true));
+    expect(std::abs(rho[0] * 2e-6 / (2 + 1e-6) - 1) < 1e-8, "contact between masses joined by compliant rows: not blocked");
+    // Against the ground the welded pair moves as one body of mass 2.
+    expect(std::abs(ffclib::contactRho(weldedPair(0, false))[0] - 2) < 1e-12, "contact of the welded pair with the ground: not blocked");
+    // Without the rows: mobility 1 + 1 between the masses (rho 1/2), 1 against the ground (rho 1).
+    expect(std::abs(ffclib::freeContactRho(weldedPair(0, true))[0] - 0.5) < 1e-15, "free rho between the masses");
+    expect(std::abs(ffclib::freeContactRho(weldedPair(0, false))[0] - 1) < 1e-15, "free rho against the ground");
+}
+
 }  // namespace
 
 int main() {
     testClosedForm();
     testAgainstDense();
+    testBlockedContact();
     return test::finish("test_error");
 }

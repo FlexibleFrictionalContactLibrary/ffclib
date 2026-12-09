@@ -1,13 +1,15 @@
 #include <ffclib/schur.hpp>
 
 #include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <limits>
 #include <stdexcept>
+
+#include <ffclib/error.hpp>
 
 namespace ffclib {
 
-namespace {
-
-// K = [M, G; G^T, -C], lower triangle.
 CSC kktMatrix(const Problem& pb) {
     const int nv = pb.nv(), nb = pb.nb();
     std::vector<Eigen::Triplet<double>> t;
@@ -25,6 +27,8 @@ CSC kktMatrix(const Problem& pb) {
     return K;
 }
 
+namespace {
+
 // position[i] = k where order[k] = i: row i of A is row position[i] of P A P^T.
 Eigen::VectorXi positions(const std::vector<int>& order) {
     Eigen::VectorXi position(static_cast<Eigen::Index>(order.size()));
@@ -38,6 +42,47 @@ CSC permuted(const CSC& lowerA, const Eigen::VectorXi& position) {
     CSC A(lowerA.rows(), lowerA.cols());
     A.selfadjointView<Eigen::Lower>() = lowerA.selfadjointView<Eigen::Lower>().twistedBy(P);
     return A;
+}
+
+// The fill-reducing order `order` with every row of zero diagonal (in K: a bilateral row without compliance) moved
+// directly behind the last of its neighbours with a nonzero diagonal (in K: its velocities). All of these are then
+// eliminated before it, which makes its pivot nonzero (report, section on rows without compliance). Rows behind the
+// same neighbour follow in their order in A, which keeps the rows of one joint together (on chain_fountain 20 % fewer
+// rows of Y than in their fill-reducing order). A row without such neighbours (in K: a row without compliance that acts
+// on no velocity, K singular) stays, and the factorization reports its zero pivot.
+std::vector<int> movedOrder(const CSC& lowerA, const std::vector<int>& order) {
+    const int n = static_cast<int>(order.size());
+    const Vector diagonal = lowerA.diagonal();
+    // order[k] is the row eliminated k-th, position[i] the step at which row i is eliminated: order[position[i]] = i.
+    const Eigen::VectorXi position = positions(order);
+    // Both triangles: column j holds all neighbours of row j. The lower triangle alone holds only those of larger index,
+    // and in K the velocities come before the bilateral rows.
+    const CSC A = lowerA.selfadjointView<Eigen::Lower>();
+    std::vector<std::vector<int>> behind(static_cast<std::size_t>(n));  // behind[i]: the rows that follow row i directly
+    std::vector<char> moved(static_cast<std::size_t>(n), 0);            // rows in some behind[i], skipped at their own place
+    for (int j = 0; j < n; ++j) {
+        if (diagonal[j] != 0) continue;  // a pivot of its own: stays
+        // The neighbour i with a nonzero diagonal that `order` eliminates last. The test skips row j itself (an explicitly
+        // stored C_kk = 0) and other rows of zero diagonal (none in K, whose C is diagonal): no pivots to wait for.
+        int last = -1;
+        for (CSC::InnerIterator it(A, j); it; ++it) {
+            const int i = static_cast<int>(it.row());
+            if (diagonal[i] != 0 && (last < 0 || position[i] > position[last])) last = i;
+        }
+        if (last < 0) continue;
+        behind[last].push_back(j);
+        moved[j] = 1;
+    }
+    // Each row of `order` that stays, directly followed by the rows moved behind it. Only rows of nonzero diagonal have
+    // followers and those are never moved, so every row appears exactly once.
+    std::vector<int> result;
+    result.reserve(order.size());
+    for (const int i : order) {
+        if (moved[i]) continue;
+        result.push_back(i);
+        for (const int k : behind[i]) result.push_back(k);
+    }
+    return result;
 }
 
 // The elimination tree of L: the parent of column j is its first row below the diagonal, -1 at a root.
@@ -62,9 +107,9 @@ int treeHeight(const Eigen::VectorXi& parent) {
 
 }  // namespace
 
-LdltFactor::LdltFactor(const CSC& lowerA, Ordering ordering) : m_permutation(positions(eliminationOrder(lowerA, ordering))) {
+LdltFactor::LdltFactor(const CSC& lowerA, Ordering ordering) : m_permutation(positions(movedOrder(lowerA, eliminationOrder(lowerA, ordering)))) {
     m_ldlt.compute(permuted(lowerA, m_permutation));
-    if (m_ldlt.info() != Eigen::Success) throw std::invalid_argument("ffclib LDL^T: a zero pivot (a row without compliance eliminated too early)");
+    if (m_ldlt.info() != Eigen::Success) throw std::invalid_argument("ffclib LDL^T: a zero pivot (K singular: linearly dependent rows without compliance, i.e. redundant constraints)");
     m_inverseD = m_ldlt.vectorD().cwiseInverse();
     m_parent = eliminationTree(matrixL());
     m_height = treeHeight(m_parent);
@@ -138,7 +183,26 @@ Vector LdltFactor::backwardSolve(const Vector& t) const {
     return x;
 }
 
-SchurComplement::SchurComplement(const Problem& pb, Ordering ordering) : m_pb(pb), m_factor(kktMatrix(pb), ordering) {}
+SchurComplement::SchurComplement(const Problem& pb, Ordering ordering) : m_pb(pb), m_factor(kktMatrix(pb), ordering) {
+    if (pb.nb() > 0) m_freeRho = freeContactRho(pb);
+}
+
+Eigen::Matrix3d SchurComplement::delassusBlock(int c, Columns* Y) {
+    const Eigen::Matrix3d W = m_factor.forward(m_pb.H, 3 * c, 3, Y);
+    // Without bilateral rows nothing blocks the contact; with H_c = 0 it acts on no velocity.
+    if (m_pb.nb() == 0 || m_freeRho[c] == 0) return W;
+    const double ratio = largestEigenvalue(W) * m_freeRho[c];  // lambda_max(W_cc) / lambda_max(H_c^T diag(M)^-1 H_c)
+    if (!(ratio >= std::sqrt(std::numeric_limits<double>::epsilon()))) {
+        char text[512];
+        std::snprintf(text, sizeof text,
+                      "ffclib: contact %d is blocked by the bilateral rows: lambda_max(W_cc) / lambda_max(H_c^T diag(M)^-1 H_c) = %.1e < sqrt(eps). The rows "
+                      "without compliance fix its relative velocity, so its percussion is not determined: the problem is possibly ill-posed (e.g. a contact "
+                      "between two bodies that are joined rigidly and should not collide).",
+                      c, ratio);
+        throw std::invalid_argument(text);
+    }
+    return W;
+}
 
 Solution SchurComplement::balance(const Vector& r, int refinements) const {
     const int nv = m_pb.nv(), nb = m_pb.nb();

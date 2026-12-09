@@ -30,7 +30,7 @@
 // solutions are those of Alart and Curnier's projections). t is maintained by the scatters; a sweep
 // that passes is confirmed by one more from t recomputed from r, so that round-off cannot fake convergence.
 // For the convexified law it is block coordinate descent on the convex dual for 0 < omega < 2; for Coulomb's law
-// convergence is not guaranteed. Contacts with W_cc = 0 keep their starting value.
+// convergence is not guaranteed. Contacts with H_c = 0 keep their starting value.
 //
 // Nesterov's extrapolation (nesterov.hpp, on by default) extrapolates r and t, which is linear in r.
 //
@@ -59,8 +59,7 @@ struct SchurGaussSeidelSettings {
 
 // Starts from the contact percussions of `guess` (its v and lambda are not used) or from zero. Throws
 // std::invalid_argument for invalid settings (also LocalSolver::ProjectAlartCurnier with Law::Convexified), a guess
-// that does not match the problem, or a K that cannot be factorized (schur.hpp: a zero pivot of a row without
-// compliance).
+// that does not match the problem, a zero pivot of K (redundant rows without compliance) or a blocked contact (schur.hpp).
 Result schurGaussSeidel(const Problem& pb, const SchurGaussSeidelSettings& settings, const Solution* guess = nullptr);
 
 }  // namespace ffclib
