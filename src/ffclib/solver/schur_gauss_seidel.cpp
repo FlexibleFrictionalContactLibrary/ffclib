@@ -162,10 +162,12 @@ SweepError sweep(const Problem& pb, const SchurGaussSeidelSettings& st, const Co
     return error;
 }
 
-// " (ordering, nnz L, height, nnz Y, rows per contact, setup time)" for the status.
+// " (ordering, nnz L, height, rows of the Y_c, setup time)" for the status. nnz L counts the entries of L below its unit
+// diagonal. Y_c = L^-1 P Hh_c (n x 3) is stored on its nonzero rows, 3 values each; "Y_c rows" is their number summed
+// over the contacts, followed by the mean per contact.
 std::string statistics(Ordering ordering, const LdltFactor& factor, const ContactBlocks& blocks, int nc, double setupSeconds) {
     char text[256];
-    std::snprintf(text, sizeof text, " (%s, nnz L %ld, height %d, nnz Y %zu = %.1f rows per contact, setup %.3f s)", orderingName(ordering), factor.nonZeros(), factor.height(), blocks.rows(),
+    std::snprintf(text, sizeof text, " (%s, nnz L %ld, height %d, Y_c rows %zu (%.1f per contact), setup %.3f s)", orderingName(ordering), factor.nonZeros(), factor.height(), blocks.rows(),
                   nc > 0 ? static_cast<double>(blocks.rows()) / nc : 0.0, setupSeconds);
     return text;
 }
