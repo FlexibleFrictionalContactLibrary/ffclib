@@ -8,10 +8,11 @@
 #include <filesystem>
 #include <stdexcept>
 
-// fclib's layout (fclib.h): every value is a dataset, sizes are int datasets of one value, strings are
-// fixed-length scalar datasets, and a matrix is a group {nzmax, m, n, nz, p, i, x} in CSparse's convention
-// (nz >= 0: nz triplets with row i[k] and column p[k]; nz = -1: compressed columns; nz = -2: compressed
-// rows). Arrays are written compressed; fclib's reader decompresses them transparently.
+// fclib's layout (fclib.h, FORMAT.md): every value is a dataset, sizes are int datasets of one value, strings are
+// fixed-length scalar datasets, and a matrix is a group {nzmax, m, n, nz, p, i, x} of CSparse's struct cs
+// (nz >= 0: nz triplets with row i[k] and column p[k], as CSparse's cs_entry; nz = -1: compressed columns;
+// nz = -2: compressed rows, fclib's addition). Arrays are written compressed; fclib's reader decompresses them
+// transparently.
 namespace ffclib {
 
 namespace {
@@ -117,7 +118,8 @@ void writeMatrix(hid_t loc, const char* name, const CSC& A) {
     writeArray(g, "i", H5T_NATIVE_INT, B.innerIndexPtr(), static_cast<std::size_t>(B.nonZeros()));
     writeArray(g, "x", H5T_NATIVE_DOUBLE, B.valuePtr(), static_cast<std::size_t>(B.nonZeros()));
 }
-// fclib's solution: v, l (if nb > 0), u = H^T v + w and r.
+// fclib's solution (struct fclib_solution): v, l = lambda (if nb > 0; fclib's name, which its reader requires),
+// u = H^T v + w and r.
 void writeSolution(hid_t loc, const Problem& pb, const Solution& s) {
     const Vector u = pb.H.transpose() * s.v + pb.w;
     writeVector(loc, "v", s.v);

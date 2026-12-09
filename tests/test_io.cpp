@@ -2,7 +2,8 @@
 //   1. round trip write -> read, bit-exact, with and without compliance;
 //   2. fclib reads our files, and we read files that fclib wrote;
 //   3. check();
-//   4. invalid files fail with an exception.
+//   4. the three storages of a matrix group (FORMAT.md's example);
+//   5. invalid files fail with an exception.
 
 #include <cstdlib>
 #include <filesystem>
@@ -126,6 +127,46 @@ void testFclib(const std::string& dir) {
     expect(back.solution && same(*rec.solution, *back.solution) && back.guesses.empty(), "we read fclib's solution");
 }
 
+void testStorages(const std::string& dir) {
+    // FORMAT.md's example A (3 x 4), padded with zero rows to G (nv x nb = 6 x 4), stored as compressed columns,
+    // compressed rows and triplets.
+    ffclib::CSC A(6, 4);
+    A.insert(0, 0) = 1;
+    A.insert(2, 0) = 3;
+    A.insert(1, 1) = 2;
+    A.insert(0, 2) = 4;
+    A.insert(2, 2) = 5;
+    A.insert(2, 3) = 6;
+    struct Storage {
+        const char* name;
+        int nz;
+        std::vector<int> p, i;
+        std::vector<double> x;
+    };
+    const std::vector<Storage> storages = {
+        {"compressed columns", -1, {0, 2, 3, 5, 6}, {0, 2, 1, 0, 2, 2}, {1, 3, 2, 4, 5, 6}},
+        {"compressed rows", -2, {0, 2, 3, 6, 6, 6, 6}, {0, 2, 1, 0, 2, 3}, {1, 4, 2, 3, 5, 6}},
+        {"triplets", 6, {0, 0, 1, 2, 2, 3}, {0, 2, 1, 0, 2, 2}, {1, 3, 2, 4, 5, 6}},
+    };
+    const std::string path = dir + "/storages.hdf5";
+    for (const Storage& s : storages) {
+        ffclib::write(path, test::randomRecord(1, 2, 4, true, false, 5));
+        const hid_t file = H5Fopen(path.c_str(), H5F_ACC_RDWR, H5P_DEFAULT);
+        const hid_t G = H5Gopen2(file, "/fclib_global/G", H5P_DEFAULT);
+        for (const char* name : {"nzmax", "nz", "p", "i", "x"}) H5Ldelete(G, name, H5P_DEFAULT);
+        const int nzmax = static_cast<int>(s.x.size());
+        const hsize_t one = 1, np = s.p.size(), nx = s.x.size();
+        H5LTmake_dataset_int(G, "nzmax", 1, &one, &nzmax);
+        H5LTmake_dataset_int(G, "nz", 1, &one, &s.nz);
+        H5LTmake_dataset_int(G, "p", 1, &np, s.p.data());
+        H5LTmake_dataset_int(G, "i", 1, &nx, s.i.data());
+        H5LTmake_dataset_double(G, "x", 1, &nx, s.x.data());
+        H5Gclose(G);
+        H5Fclose(file);
+        expect(same(ffclib::read(path).problem.G, A), std::string("we read ") + s.name);
+    }
+}
+
 bool rejected(const ffclib::Problem& pb) {
     try {
         ffclib::check(pb);
@@ -184,6 +225,7 @@ int main() {
     std::filesystem::create_directories(dir);
     testRoundTrip(dir);
     testFclib(dir);
+    testStorages(dir);
     testCheck();
     testInvalidFiles(dir);
     std::filesystem::remove_all(dir);
