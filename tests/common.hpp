@@ -107,10 +107,10 @@ inline ffclib::Record randomRecord(int bodies, int nc, int nb, bool compliant, b
     return rec;
 }
 
-// randomRecord(4, 10, 6, ...) made feasible for v = 0: w_c inside K_mu* and b = 0 on the rows without
+// randomRecord(bodies, nc, nb, ...) made feasible for v = 0: w_c inside K_mu* and b = 0 on the rows without
 // compliance. The convexified law then has a solution.
-inline ffclib::Problem feasibleProblem() {
-    ffclib::Problem pb = randomRecord(4, 10, 6, true, true, 13).problem;
+inline ffclib::Problem feasibleProblem(int bodies = 4, int nc = 10, int nb = 6, unsigned seed = 13) {
+    ffclib::Problem pb = randomRecord(bodies, nc, nb, true, true, seed).problem;
     for (int c = 0; c < pb.nc(); ++c) pb.w[3 * c] = std::abs(pb.w[3 * c]) + pb.mu[c] * std::hypot(pb.w[3 * c + 1], pb.w[3 * c + 2]);
     for (int k = 0; k < pb.nb(); ++k)
         if (pb.C.coeff(k, k) == 0) pb.b[k] = 0;
@@ -169,6 +169,33 @@ inline ffclib::Problem mixedChain(int n, double compliance, unsigned seed) {
         pb.f[3 * i + 2] = i % 7 == 3 ? 0.4 : -0.1 + 0.05 * u(gen);
         pb.mu[i] = 0.55 + 0.45 * u(gen);
     }
+    return pb;
+}
+
+// Two point masses of mass 1 (velocities 0-2 and 3-5) welded by three rows v_2 - v_1 = 0 with compliance
+// `compliance` (0: none), and one frictionless contact: between the two masses (normal along x) or between mass 1 and
+// the ground.
+inline ffclib::Problem weldedPair(double compliance, bool betweenMasses) {
+    ffclib::Problem pb;
+    pb.M.resize(6, 6);
+    pb.G.resize(6, 3);
+    for (int i = 0; i < 6; ++i) pb.M.insert(i, i) = 1;
+    for (int k = 0; k < 3; ++k) {
+        pb.G.insert(k, k) = -1;
+        pb.G.insert(3 + k, k) = 1;
+    }
+    pb.C.resize(3, 3);
+    if (compliance > 0)
+        for (int k = 0; k < 3; ++k) pb.C.insert(k, k) = compliance;
+    pb.H.resize(6, 3);
+    for (int k = 0; k < 3; ++k) {
+        pb.H.insert(k, k) = -1;
+        if (betweenMasses) pb.H.insert(3 + k, k) = 1;
+    }
+    pb.f = ffclib::Vector::Zero(6);
+    pb.w = ffclib::Vector::Zero(3);
+    pb.b = ffclib::Vector::Zero(3);
+    pb.mu = ffclib::Vector::Zero(1);
     return pb;
 }
 

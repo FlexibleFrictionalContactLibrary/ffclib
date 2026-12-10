@@ -120,3 +120,49 @@ solver's v 3e-7). No solver needed it: cuOpt has no duals, but its dual cone pro
   AMD/QDLDL) installed next to it, RPATH `$ORIGIN`. Subproject/FetchContent: static, no tests/examples/install.
   Solver fetches use `EXCLUDE_FROM_ALL` from CMake 3.28 (no foreign install rules, no unused SCS libraries).
 - Verified: install to a prefix + `find_package(ffclib)` consumer, FetchContent consumer with Clarabel and SCS.
+
+## Parallel sweeps (2026-12-07)
+
+Plan and measurements: `plan_parallel_schur.md`; guide of the GPU solver: `gpu_schur_gauss_seidel_guide.md` (repo
+root, untracked).
+
+- One setting `Sweep` in `SchurGaussSeidelSettings` (user): `Sequential` (default, unchanged), `Colored`, `Relaxed`,
+  `Jacobi`; the GPU solver reuses it (`Sequential` is not offered there; `ffclib_solve` maps it to `Colored`). Solver names stay; `--sweep`, `--threads`.
+- OpenMP optional (user): `FFCLIB_WITH_OPENMP` (default ON, REQUIRED when ON), linked PRIVATE; `parallel.hpp`'s
+  `FFCLIB_OMP(directive)` is `_Pragma` with OpenMP and empty without, so the serial build is warning-free and runs the
+  same loops. A static install hands OpenMP on (`find_dependency(OpenMP)` in the package config).
+- No analysis reuse for now (user): every solve analyzes and factorizes K; `reuse_ldlt` is not the base.
+- `coloring.hpp` is shared by CPU and GPU (the GPU colors on the host): greedy, largest row count first, smallest free
+  color; contacts ascending within a color; `maxMultiplicity` (lower bound) reported.
+- The colored solver renumbers the contacts color by color (blocks, q, μ, r) so that colors are contiguous in memory
+  (without it a colored sweep on domino was 2.3× slower than the sequential one in one thread; with it 13 %).
+- Oracle (instead of the guide's `contact_order` setting): the sequential solver on the problem with its contacts
+  permuted into color order gives bit for bit the colored iterates (tests, 1 and 4 threads).
+- Nesterov's vector operations run in chunks (one per thread, fixed by the thread count); one thread = one chunk =
+  the former expressions, so the sequential solver and the naive Gauss–Seidel are unchanged bit for bit (checked
+  against main on slinky_000950 and domino_000518, both laws).
+- The status reports wall times of all parts (analysis, factorization, contact blocks, coloring, sweeps, balance);
+  `LdltFactor` splits Eigen's `compute` into `analyzePattern` + `factorize` to time them. The GPU solver must report
+  the same parts (plus its own: Y build, D⁻¹, power iteration, ...).
+- One framework for colored, relaxed and Jacobi: groups visited in order, contacts of a group in parallel on the same
+  t. Rows of a group touched by one contact (exclusive) are scattered at once; rows touched by several (shared) are
+  updated after the group, row by row, entries in contact order: deterministic for any thread count, no atomics, on CPU
+  and GPU (`GroupLayout` in `coloring.hpp`). Colored = groups without shared rows (bit for bit the sequential sweep in
+  color order); Jacobi = one group.
+- Relaxed coloring ignores rows of multiplicity > τ (`interface_multiplicity`, default 64, measured: τ 16/32 give giant
+  colors with L_χ ≈ 50 and no convergence on slinky; 64–256 give L_χ ≤ 4 and about the sequential sweep count; on
+  net_wires τ 64 gives 71 instead of 875 colors).
+- Group step ω_χ = min(ω, step_bound / L_χ) for groups with shared rows, L_χ = λmax(P^½ W_χχ P^½) (P = diag ρ) by
+  power iteration (Rayleigh quotients from below, stop at relative growth ≤ `kPowerTolerance`; the start vector
+  `powerIterationStart` is shared with the GPU). `step_bound` default 1 (measured: 1.9 is worse with Nesterov on
+  domino and net_wires; FISTA needs step ≤ 1/L). Exact local solver rejected for relaxed/Jacobi (no step).
+- GPU (`src/ffclib/solver/gpu/`): cuDSS with `PIVOT_NONE` in the CPU's elimination order (`factorOrder`: rows without
+  compliance behind their velocities) as `CUDSS_DATA_USER_PERM`, the upper view of the lower CSC; inertia checked when
+  cuDSS reports it; the blocked-contact test of the CPU (`checkNotBlocked`) on the host after ρ_c. Y explicit, built on the device: contacts in disjoint components of K share right-hand
+  sides (packing = `colorContacts` on components), FWD solves in chunks bounded by memory, the permutation by
+  `FWD_PERM` of iota, D⁻¹ by `SOLVE_DIAG` of ones. `--gpu-setup host` builds Y with the CPU `SchurComplement` (reference
+  and fallback). One warp per contact; small groups run in one block (tail kernel); the iteration's control (stopping
+  test, confirmation, restart) is a one-thread kernel so `check_interval` sweeps form one CUDA graph; the host polls
+  the done flag pipelined through pinned memory. Unverified on hardware: cuDSS phase semantics, that cuDSS keeps
+  the user permutation (FWD_PERM of iota = `factorOrder` up to reordering within the elimination tree), INERTIA with
+  PIVOT_NONE, refinement config after the factorization (to check on Grete).

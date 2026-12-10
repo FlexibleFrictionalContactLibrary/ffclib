@@ -2,9 +2,12 @@
 
 include(CMakeFindDependencyMacro)
 find_dependency(Eigen3 5 NO_MODULE)
-# A static ffclib hands HDF5 on to its users; a shared one carries it.
+# A static ffclib hands HDF5 (and OpenMP) on to its users; a shared one carries them.
 if(NOT @FFCLIB_SHARED@)
     find_dependency(HDF5 COMPONENTS C)
+    if(@FFCLIB_WITH_OPENMP@)
+        find_dependency(OpenMP COMPONENTS CXX)
+    endif()
 endif()
 
 include("${CMAKE_CURRENT_LIST_DIR}/ffclibTargets.cmake")

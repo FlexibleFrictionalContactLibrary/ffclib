@@ -83,6 +83,15 @@ namespace ffclib {
 // K = [M, G; G^T, -C] of a problem, lower triangle (what SchurComplement factorizes).
 CSC kktMatrix(const Problem& pb);
 
+// The elimination order of LdltFactor for A given by its lower triangle (order[k]: the row eliminated k-th): the
+// fill-reducing ordering with every row of zero diagonal moved directly behind the last of its neighbours with a
+// nonzero diagonal (above). The GPU solver hands it to cuDSS.
+std::vector<int> factorOrder(const CSC& lowerA, Ordering ordering);
+
+// The blocked-contact test (above) of contact c with lambda_max(W_cc) and rho_c^free (freeContactRho()): throws
+// std::invalid_argument if lambda_max(W_cc) rho_c^free < sqrt(eps). rho_c^free = 0 (H_c = 0) passes.
+void checkNotBlocked(int c, double lambdaMax, double freeRho);
+
 // P A P^T = L D L^T of a symmetric matrix A of the form of K (M positive definite, C positive semidefinite and
 // diagonal; A = M alone is a special case). The fill-reducing ordering is used as given, except that every row with a
 // zero diagonal entry is moved directly behind the last of its neighbours with a nonzero diagonal entry, as described
@@ -115,6 +124,11 @@ class LdltFactor {
     const Eigen::VectorXi& permutation() const { return m_permutation; }        // row i of A is row permutation()[i] of P A P^T
     const CSC& matrixL() const { return m_ldlt.matrixL().nestedExpression(); }  // L as Eigen stores it (entries above the diagonal: none)
 
+    // Wall times of the constructor: the analysis (elimination order, P A P^T, symbolic analysis: the pattern of L) and
+    // the numeric factorization (L, D and the elimination tree).
+    double analysisSeconds() const { return m_analysisSeconds; }
+    double factorizationSeconds() const { return m_factorizationSeconds; }
+
    private:
     // P B (columns first .. first + k - 1) into the workspace m_y, and in m_path the rows of Y, ascending: the union of
     // the paths from the rows of P B to the root, marked in m_onPath.
@@ -129,6 +143,7 @@ class LdltFactor {
     Eigen::Matrix<double, Eigen::Dynamic, 3, Eigen::RowMajor> m_y;
     Eigen::Array<bool, Eigen::Dynamic, 1> m_onPath;  // rows of the current Y, false between calls
     std::vector<int> m_path;                         // the same rows, in the order found
+    double m_analysisSeconds{0}, m_factorizationSeconds{0};
 };
 
 class SchurComplement {

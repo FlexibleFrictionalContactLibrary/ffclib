@@ -23,9 +23,11 @@ option(FFCLIB_WITH_QOCO "Conic solver QOCO (fetched)" ON)
 option(FFCLIB_WITH_CONICXX "Conic solver ConicXX (fetched)" ON)
 option(FFCLIB_WITH_CUOPT "Conic solver NVIDIA cuOpt (GPU; an installed cuOpt >= 26.10.1, e.g. pip libcuopt-mathopt-cu12)" OFF)
 option(FFCLIB_WITH_METIS "METIS ordering (an installed METIS 5, otherwise fetched with GKlib)" OFF)
+option(FFCLIB_WITH_OPENMP "Parallel sweeps of the Schur Gauss-Seidel solver with OpenMP (OFF: serial)" ON)
+option(FFCLIB_WITH_CUDA "Schur Gauss-Seidel solver on the GPU (CUDA >= 12.4, cuDSS >= 0.6)" OFF)
 option(FFCLIB_INSTALL "Install the library and its CMake package" ${PROJECT_IS_TOP_LEVEL})
 set(_ffclib_linked OFF)
-if(FFCLIB_WITH_CLARABEL OR FFCLIB_WITH_SCS OR FFCLIB_WITH_QOCO OR FFCLIB_WITH_CONICXX OR FFCLIB_WITH_CUOPT OR FFCLIB_WITH_METIS)
+if(FFCLIB_WITH_CLARABEL OR FFCLIB_WITH_SCS OR FFCLIB_WITH_QOCO OR FFCLIB_WITH_CONICXX OR FFCLIB_WITH_CUOPT OR FFCLIB_WITH_METIS OR FFCLIB_WITH_CUDA)
     set(_ffclib_linked ON)
 endif()
 # A static ffclib would hand the solvers' and METIS's libraries on to its users, which the CMake package cannot carry.
@@ -63,6 +65,7 @@ add_library(ffclib ${_ffclib_type}
     src/ffclib/io.cpp
     src/ffclib/error.cpp
     src/ffclib/ordering.cpp
+    src/ffclib/coloring.cpp
     src/ffclib/schur.cpp
     src/ffclib/solver/gauss_seidel.cpp
     src/ffclib/solver/schur_gauss_seidel.cpp
@@ -83,11 +86,31 @@ target_compile_features(ffclib PUBLIC cxx_std_17)
 set_target_properties(ffclib PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(ffclib PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src> $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 target_link_libraries(ffclib PUBLIC Eigen3::Eigen PRIVATE hdf5::hdf5)
-target_compile_options(ffclib PRIVATE ${FFCLIB_WARNINGS})
+target_compile_options(ffclib PRIVATE $<$<COMPILE_LANGUAGE:CXX>:${FFCLIB_WARNINGS}>)
 if(FFCLIB_WITH_METIS)
     include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/Metis.cmake")
 endif()
+if(FFCLIB_WITH_OPENMP)
+    # Only ffclib's sources are compiled with OpenMP (parallel.hpp); its headers do not need it.
+    find_package(OpenMP REQUIRED COMPONENTS CXX)
+    target_link_libraries(ffclib PRIVATE OpenMP::OpenMP_CXX)
+endif()
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/ConicSolvers.cmake")
+if(FFCLIB_WITH_CUDA)
+    # src/ffclib/solver/gpu/: the kernels are the only CUDA source; host code (Eigen) stays in .cpp files.
+    if(NOT DEFINED CMAKE_CUDA_ARCHITECTURES)
+        set(CMAKE_CUDA_ARCHITECTURES 80 90)  # A100, H100
+    endif()
+    enable_language(CUDA)
+    find_package(CUDAToolkit 12.4 REQUIRED)
+    find_package(CUDSS 0.6 REQUIRED)
+    message(STATUS "ffclib: CUDA ${CUDAToolkit_VERSION}, cuDSS ${CUDSS_VERSION} (${CUDSS_LIBRARY})")
+    target_sources(ffclib PRIVATE src/ffclib/solver/gpu/schur_gauss_seidel_gpu.cpp src/ffclib/solver/gpu/cudss_factor.cpp src/ffclib/solver/gpu/kernels.cu)
+    set_target_properties(ffclib PROPERTIES CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED ON)
+    target_link_libraries(ffclib PRIVATE CUDA::cudart CUDSS::CUDSS)
+    target_compile_definitions(ffclib PUBLIC FFCLIB_WITH_CUDA)
+    target_compile_options(ffclib PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:-lineinfo -Xcompiler=-Wall,-Wextra>)
+endif()
 
 if(FFCLIB_BUILD_TESTS)
     enable_testing()
@@ -101,12 +124,19 @@ if(FFCLIB_BUILD_TESTS)
     target_include_directories(ffclib_test_fclib SYSTEM PUBLIC "${fclib_SOURCE_DIR}/src")
     target_link_libraries(ffclib_test_fclib PUBLIC hdf5::hdf5 hdf5::hdf5_hl)
 
-    foreach(_test test_io test_error test_ordering test_gauss_seidel test_schur_gauss_seidel test_local test_conic)
+    set(_tests test_io test_error test_ordering test_coloring test_gauss_seidel test_schur_gauss_seidel test_local test_conic)
+    if(FFCLIB_WITH_CUDA)
+        list(APPEND _tests test_schur_gauss_seidel_gpu)
+    endif()
+    foreach(_test IN LISTS _tests)
         add_executable(${_test} tests/${_test}.cpp)
         target_link_libraries(${_test} PRIVATE ffclib::ffclib)
         target_compile_options(${_test} PRIVATE ${FFCLIB_WARNINGS})
         add_test(NAME ${_test} COMMAND ${_test})
     endforeach()
+    if(FFCLIB_WITH_CUDA)
+        set_tests_properties(test_schur_gauss_seidel_gpu PROPERTIES SKIP_RETURN_CODE 77)  # no device
+    endif()
     target_link_libraries(test_io PRIVATE ffclib_test_fclib)
 endif()
 
@@ -123,7 +153,8 @@ if(FFCLIB_INSTALL)
         install(TARGETS scsdir LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})  # found through ffclib's RPATH $ORIGIN
     endif()
     install(FILES LICENSE NOTICE DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/ffclib)
-    install(DIRECTORY src/ffclib DESTINATION ${CMAKE_INSTALL_INCLUDEDIR} FILES_MATCHING PATTERN "*.hpp")
+    # The GPU solver's internal headers need the CUDA headers; its public header does not.
+    install(DIRECTORY src/ffclib DESTINATION ${CMAKE_INSTALL_INCLUDEDIR} FILES_MATCHING PATTERN "*.hpp" PATTERN "cuda_util.hpp" EXCLUDE PATTERN "cudss_factor.hpp" EXCLUDE)
     install(EXPORT ffclibTargets NAMESPACE ffclib:: DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/ffclib)
     configure_package_config_file(cmake/ffclibConfig.cmake.in "${CMAKE_CURRENT_BINARY_DIR}/ffclibConfig.cmake" INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/ffclib)
     write_basic_package_version_file("${CMAKE_CURRENT_BINARY_DIR}/ffclibConfigVersion.cmake" COMPATIBILITY SameMinorVersion)

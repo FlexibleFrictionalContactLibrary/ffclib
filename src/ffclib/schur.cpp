@@ -1,6 +1,7 @@
 #include <ffclib/schur.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <limits>
@@ -28,6 +29,10 @@ CSC kktMatrix(const Problem& pb) {
 }
 
 namespace {
+
+double secondsSince(std::chrono::steady_clock::time_point start) {
+    return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+}
 
 // position[i] = k where order[k] = i: row i of A is row position[i] of P A P^T.
 Eigen::VectorXi positions(const std::vector<int>& order) {
@@ -107,12 +112,36 @@ int treeHeight(const Eigen::VectorXi& parent) {
 
 }  // namespace
 
-LdltFactor::LdltFactor(const CSC& lowerA, Ordering ordering) : m_permutation(positions(movedOrder(lowerA, eliminationOrder(lowerA, ordering)))) {
-    m_ldlt.compute(permuted(lowerA, m_permutation));
+std::vector<int> factorOrder(const CSC& lowerA, Ordering ordering) {
+    return movedOrder(lowerA, eliminationOrder(lowerA, ordering));
+}
+
+void checkNotBlocked(int c, double lambdaMax, double freeRho) {
+    if (freeRho == 0) return;                  // H_c = 0: the contact acts on no velocity
+    const double ratio = lambdaMax * freeRho;  // lambda_max(W_cc) / lambda_max(H_c^T diag(M)^-1 H_c)
+    if (ratio >= std::sqrt(std::numeric_limits<double>::epsilon())) return;
+    char text[512];
+    std::snprintf(text, sizeof text,
+                  "ffclib: contact %d is blocked by the bilateral rows: lambda_max(W_cc) / lambda_max(H_c^T diag(M)^-1 H_c) = %.1e < sqrt(eps). The rows "
+                  "without compliance fix its relative velocity, so its percussion is not determined: the problem is possibly ill-posed (e.g. a contact "
+                  "between two bodies that are joined rigidly and should not collide).",
+                  c, ratio);
+    throw std::invalid_argument(text);
+}
+
+LdltFactor::LdltFactor(const CSC& lowerA, Ordering ordering) {
+    auto start = std::chrono::steady_clock::now();
+    m_permutation = positions(factorOrder(lowerA, ordering));
+    const CSC A = permuted(lowerA, m_permutation);
+    m_ldlt.analyzePattern(A);
+    m_analysisSeconds = secondsSince(start);
+    start = std::chrono::steady_clock::now();
+    m_ldlt.factorize(A);
     if (m_ldlt.info() != Eigen::Success) throw std::invalid_argument("ffclib LDL^T: a zero pivot (K singular: linearly dependent rows without compliance, i.e. redundant constraints)");
     m_inverseD = m_ldlt.vectorD().cwiseInverse();
     m_parent = eliminationTree(matrixL());
     m_height = treeHeight(m_parent);
+    m_factorizationSeconds = secondsSince(start);
     const int n = size();
     m_y.setZero(n, 3);
     m_onPath.setConstant(n, false);
@@ -189,18 +218,8 @@ SchurComplement::SchurComplement(const Problem& pb, Ordering ordering) : m_pb(pb
 
 Eigen::Matrix3d SchurComplement::delassusBlock(int c, Columns* Y) {
     const Eigen::Matrix3d W = m_factor.forward(m_pb.H, 3 * c, 3, Y);
-    // Without bilateral rows nothing blocks the contact; with H_c = 0 it acts on no velocity.
-    if (m_pb.nb() == 0 || m_freeRho[c] == 0) return W;
-    const double ratio = largestEigenvalue(W) * m_freeRho[c];  // lambda_max(W_cc) / lambda_max(H_c^T diag(M)^-1 H_c)
-    if (!(ratio >= std::sqrt(std::numeric_limits<double>::epsilon()))) {
-        char text[512];
-        std::snprintf(text, sizeof text,
-                      "ffclib: contact %d is blocked by the bilateral rows: lambda_max(W_cc) / lambda_max(H_c^T diag(M)^-1 H_c) = %.1e < sqrt(eps). The rows "
-                      "without compliance fix its relative velocity, so its percussion is not determined: the problem is possibly ill-posed (e.g. a contact "
-                      "between two bodies that are joined rigidly and should not collide).",
-                      c, ratio);
-        throw std::invalid_argument(text);
-    }
+    // Without bilateral rows nothing blocks the contact.
+    if (m_pb.nb() > 0) checkNotBlocked(c, largestEigenvalue(W), m_freeRho[c]);
     return W;
 }
 

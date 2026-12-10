@@ -279,6 +279,9 @@ chain_fountain 795, strandbeest 48, cilia_walker 156, printer3d 230 per step. K 
 
 ## Next steps
 
+0. Parallel sweeps and the GPU solver (2026-12-08, `plan_parallel_schur.md`): CPU colored, relaxed and Jacobi sweeps
+   done and tested; GPU solver written and compiled, first run, tests (also `compute-sanitizer`) and benchmarks on
+   Grete with `reports/LaTeX/data/grete/job.sh`; thread scaling there too.
 1. cuOpt on bwUniCluster (build on a GPU node with `-DFFCLIB_WITH_CUOPT=ON`; `test_conic` then runs it).
 2. CardilloCxx export follows the new format (no metadata, no shift, `.hdf5`, ffclib names); then re-export domino
    and slinky into ffclib-library and update its README.

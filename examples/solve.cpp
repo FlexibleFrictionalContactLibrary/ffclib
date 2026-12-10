@@ -19,6 +19,7 @@
 #include <ffclib/io.hpp>
 #include <ffclib/solver/conic/cone_program.hpp>
 #include <ffclib/solver/gauss_seidel.hpp>
+#include <ffclib/solver/gpu/schur_gauss_seidel_gpu.hpp>  // its functions exist with FFCLIB_WITH_CUDA
 #include <ffclib/solver/schur_gauss_seidel.hpp>
 #ifdef FFCLIB_WITH_CLARABEL
 #include <ffclib/solver/conic/clarabel.hpp>
@@ -67,6 +68,9 @@ void printHelp(std::FILE* stream, const char* program) {
 #ifdef FFCLIB_WITH_CUOPT
     std::fprintf(stream, ", cuopt");
 #endif
+#ifdef FFCLIB_WITH_CUDA
+    std::fprintf(stream, ", schur-gauss-seidel-gpu");
+#endif
     std::fprintf(stream,
                  "\n"
                  "                           schur-gauss-seidel-*: Gauss-Seidel on the contacts, bilateral rows eliminated\n"
@@ -74,6 +78,8 @@ void printHelp(std::FILE* stream, const char* program) {
                  "                             projection onto the friction cone), project-alart-curnier (normal and\n"
                  "                             tangential part projected separately; Coulomb's law only) or\n"
                  "                             exact-quartic (the exact solution)\n"
+                 "                           schur-gauss-seidel-gpu (as built): project-soc on a CUDA device, with the\n"
+                 "                             colored (default), relaxed or jacobi sweep\n"
                  "                           gauss-seidel: naive projected Gauss-Seidel on contacts and bilateral rows\n"
                  "                           conic solvers (as built): the convexified law\n"
                  "  --atol A               absolute tolerance of the solver's own stopping test\n"
@@ -84,6 +90,19 @@ void printHelp(std::FILE* stream, const char* program) {
                  "  --relaxation W         relaxation of the Gauss-Seidel solvers, 0 < W < 2 (default 1)\n"
                  "  --ordering amd|nd|metis\n"
                  "                         fill-reducing ordering of the schur-* solvers (default nd)\n"
+                 "  --sweep sequential|colored|relaxed|jacobi\n"
+                 "                         order of the contact visits of the schur-* solvers: one after another\n"
+                 "                         (default); color by color with the contacts of a color in parallel (colored:\n"
+                 "                         the same iterates as the sequential sweep in color order; relaxed: colors\n"
+                 "                         that may share interface rows, with a smaller step); or all contacts at\n"
+                 "                         once (jacobi, step 1 / L)\n"
+                 "  --threads N            threads of the parallel sweeps (default 0: OMP_NUM_THREADS; a build without\n"
+                 "                         OpenMP runs serially)\n"
+                 "  --interface-multiplicity N\n"
+                 "                         relaxed sweep: rows shared by more than N contacts do not separate the\n"
+                 "                         colors (default 64)\n"
+                 "  --step-bound S         relaxed and jacobi sweeps: relaxation of a group of coupled contacts\n"
+                 "                         min(W, S / L_chi), 0 < S < 2 (default 1)\n"
                  "  --no-nesterov          switch off Nesterov's extrapolation between the sweeps (Gauss-Seidel solvers,\n"
                  "                         on by default); a switch without value\n"
                  "  --form primal|dual|reduced-dual\n"
@@ -91,6 +110,13 @@ void printHelp(std::FILE* stream, const char* program) {
                  "                         dual (v and the percussions as variables), or the dual without the copies\n"
                  "                         of the compliant multipliers; default primal (cuopt: dual; it takes\n"
                  "                         dual or reduced-dual)\n"
+                 "  --gpu-setup device|host\n"
+                 "                         schur-gauss-seidel-gpu: factorization and Y by cuDSS on the device\n"
+                 "                         (default) or by the CPU, copied to the device\n"
+                 "  --check-interval N     schur-gauss-seidel-gpu: sweeps between two reads of the device's state\n"
+                 "                         (default 10)\n"
+                 "  --no-graphs            schur-gauss-seidel-gpu: launch the kernels one by one, without CUDA graphs\n"
+                 "  --timings              schur-gauss-seidel-gpu: print the timings as \"name value\" lines\n"
                  "  --cold                 start from zero instead of the file's first guess (Gauss-Seidel solvers);\n"
                  "                         a switch without value\n"
                  "  --out FILE             write the problem with the new solution to FILE\n"
@@ -120,6 +146,13 @@ int run(int argc, char** argv) {
     bool formGiven = false;  // cuopt's default form is dual, not primal
     bool cold = false;
     ffclib::Ordering ordering = ffclib::Ordering::NestedDissection;
+    ffclib::Sweep sweep = ffclib::Sweep::Sequential;
+    int threads = 0, interfaceMultiplicity = ffclib::SchurGaussSeidelSettings{}.interface_multiplicity;
+    double stepBound = ffclib::SchurGaussSeidelSettings{}.step_bound;
+    // schur-gauss-seidel-gpu (unused in a build without CUDA)
+    std::string gpuSetup = "device";
+    [[maybe_unused]] int checkInterval = ffclib::GpuSettings{}.check_interval;
+    [[maybe_unused]] bool graphs = true, timings = false;
     for (int i = 2; i < argc; ++i) {
         const std::string arg = argv[i];
         const char* value = i + 1 < argc ? argv[i + 1] : "";
@@ -131,7 +164,15 @@ int run(int argc, char** argv) {
             gs.nesterov = false;
             continue;
         }
-        static const std::vector<std::string> kValued = {"--solver", "--atol", "--rtol", "--max-iterations", "--out", "--law", "--relaxation", "--form", "--ordering"};
+        if (arg == "--no-graphs") {
+            graphs = false;
+            continue;
+        }
+        if (arg == "--timings") {
+            timings = true;
+            continue;
+        }
+        static const std::vector<std::string> kValued = {"--solver", "--atol", "--rtol", "--max-iterations", "--out", "--law", "--relaxation", "--form", "--ordering", "--sweep", "--threads", "--interface-multiplicity", "--step-bound", "--gpu-setup", "--check-interval"};
         if (std::find(kValued.begin(), kValued.end(), arg) == kValued.end()) {
             if (arg.rfind("--", 0) != 0)
                 std::fprintf(stderr, "unexpected argument %s (the switches --cold and --no-nesterov take no value)\n\n", arg.c_str());
@@ -185,7 +226,33 @@ int run(int argc, char** argv) {
                 return 2;
             }
             ordering = std::string(value) == "amd" ? ffclib::Ordering::AMD : std::string(value) == "metis" ? ffclib::Ordering::METIS : ffclib::Ordering::NestedDissection;
-        } else if (arg == "--relaxation")
+        } else if (arg == "--sweep") {
+            static const std::vector<std::pair<std::string, ffclib::Sweep>> kSweeps = {
+                {"sequential", ffclib::Sweep::Sequential}, {"colored", ffclib::Sweep::Colored}, {"relaxed", ffclib::Sweep::Relaxed}, {"jacobi", ffclib::Sweep::Jacobi}};
+            const auto found = std::find_if(kSweeps.begin(), kSweeps.end(), [&](const auto& entry) { return entry.first == value; });
+            if (found == kSweeps.end()) {
+                std::fprintf(stderr, "unknown sweep %s\n\n", value);
+                printHelp(stderr, argv[0]);
+                return 2;
+            }
+            sweep = found->second;
+        } else if (arg == "--threads")
+            threads = number([](const std::string& v) { return std::stoi(v); });
+        else if (arg == "--interface-multiplicity")
+            interfaceMultiplicity = number([](const std::string& v) { return std::stoi(v); });
+        else if (arg == "--step-bound")
+            stepBound = number([](const std::string& v) { return std::stod(v); });
+        else if (arg == "--gpu-setup") {
+            gpuSetup = value;
+            if (gpuSetup != "device" && gpuSetup != "host") {
+                std::fprintf(stderr, "unknown GPU setup %s\n\n", value);
+                printHelp(stderr, argv[0]);
+                return 2;
+            }
+        }
+        else if (arg == "--check-interval")
+            checkInterval = number([](const std::string& v) { return std::stoi(v); });
+        else if (arg == "--relaxation")
             gs.relaxation = number([](const std::string& v) { return std::stod(v); });
         else {
             std::fprintf(stderr, "unknown option %s\n\n", arg.c_str());
@@ -205,6 +272,10 @@ int run(int argc, char** argv) {
         schur.local_solver = local;
         schur.ordering = ordering;
         schur.nesterov = gs.nesterov;
+        schur.sweep = sweep;
+        schur.threads = threads;
+        schur.interface_multiplicity = interfaceMultiplicity;
+        schur.step_bound = stepBound;
         return schur;
     };
 
@@ -229,6 +300,21 @@ int run(int argc, char** argv) {
 #endif
 #ifdef FFCLIB_WITH_CONICXX
         {"conicxx", [&](const ffclib::Problem& pb, const ffclib::Solution*) { return ffclib::conicxx(pb, conic); }},
+#endif
+#ifdef FFCLIB_WITH_CUDA
+        {"schur-gauss-seidel-gpu",
+         [&](const ffclib::Problem& pb, const ffclib::Solution* guess) {
+             ffclib::GpuSettings gpu;
+             gpu.setup = gpuSetup == "host" ? ffclib::GpuSetup::Host : ffclib::GpuSetup::Device;
+             gpu.check_interval = checkInterval;
+             gpu.cuda_graphs = graphs;
+             ffclib::SchurGaussSeidelSettings settings = schurSettings(ffclib::LocalSolver::ProjectSoc);
+             if (settings.sweep == ffclib::Sweep::Sequential) settings.sweep = ffclib::Sweep::Colored;
+             ffclib::GpuTimings timing;
+             const ffclib::Result res = ffclib::schurGaussSeidelGpu(pb, settings, gpu, guess, &timing);
+             if (timings) std::printf("%s", ffclib::timingReport(timing).c_str());
+             return res;
+         }},
 #endif
 #ifdef FFCLIB_WITH_CUOPT
         {"cuopt",
