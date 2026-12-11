@@ -3,13 +3,11 @@
 //      equations (the contact rows scaled by sigma_c = sqrt(rho_c)), and solutionFromConeProgram() recovers the
 //      candidate; its dual program (dualProgram()) has the stationarity and z_K as rows, the same objective, and
 //      gives the candidate from its variables; the same for the reduced dual (reducedDualProgram());
-//   2. every built solver (Clarabel, SCS, QOCO, ConicXX, cuOpt) on the closed-form point mass (convexified law) and on a random
-//      feasible problem, with the primal, the dual and the reduced dual program (cuOpt: both dual programs; the primal
-//      throws std::invalid_argument). A solver without a solution because of its platform (cuOpt without GPU) is skipped.
+//   2. every built solver (Clarabel, SCS, QOCO, ConicXX) on the closed-form point mass (convexified law) and on a random
+//      feasible problem, with the primal, the dual and the reduced dual program.
 
 #include <cmath>
 #include <cstdio>
-#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -27,9 +25,6 @@
 #endif
 #ifdef FFCLIB_WITH_CONICXX
 #include <ffclib/solver/conic/conicxx.hpp>
-#endif
-#ifdef FFCLIB_WITH_CUOPT
-#include <ffclib/solver/conic/cuopt.hpp>
 #endif
 
 #include "common.hpp"
@@ -144,10 +139,6 @@ void testSolver(const std::string& name, SolverFunction solve, ffclib::ConicForm
 
     // Convexified law of the sliding point mass: r = (1.6, -0.8, 0), lambda = 0.2, v = (0.6, 0, 0.3, 0.1).
     ffclib::Result res = solve(test::pointMass(test::kSliding), settings);
-    if (res.status.rfind("no solution", 0) == 0) {
-        std::cout << name << ": skipped (" << res.status << ")\n";
-        return;
-    }
     expect(res.converged && maxDiff(res.solution.r, Eigen::Vector3d(1.6, -0.8, 0)) < pointMassAccuracy && maxDiff(res.solution.lambda, ffclib::Vector::Constant(1, 0.2)) < pointMassAccuracy &&
                maxDiff(res.solution.v, Eigen::Vector4d(0.6, 0, 0.3, 0.1)) < pointMassAccuracy,
            name + ": point mass, " + res.status);
@@ -157,29 +148,11 @@ void testSolver(const std::string& name, SolverFunction solve, ffclib::ConicForm
            name + ": random problem, " + res.status + ", errors " + errorText(res.errors));
 }
 
-#ifdef FFCLIB_WITH_CUOPT
-// cuOpt returns no duals with quadratic constraints, so it rejects the velocity form, where the percussions are duals
-// (no GPU needed: the check comes first).
-void testCuoptRejectsPrimal() {
-    ffclib::ConicSettings settings;
-    settings.form = ffclib::ConicForm::Primal;
-    bool rejected = false;
-    try {
-        ffclib::cuopt(test::pointMass(test::kSliding), settings);
-    } catch (const std::invalid_argument&) {
-        rejected = true;
-    }
-    expect(rejected, "cuopt: the primal (velocity form) is rejected");
-}
-#endif
 
 }  // namespace
 
 int main() {
     testConeProgram();
-#ifdef FFCLIB_WITH_CUOPT
-    testCuoptRejectsPrimal();
-#endif
     const std::vector<std::pair<std::string, SolverFunction>> solvers = {
 #ifdef FFCLIB_WITH_CLARABEL
         {"clarabel", &ffclib::clarabel},
@@ -193,12 +166,9 @@ int main() {
 #ifdef FFCLIB_WITH_CONICXX
         {"conicxx", &ffclib::conicxx},
 #endif
-#ifdef FFCLIB_WITH_CUOPT
-        {"cuopt", &ffclib::cuopt},
-#endif
     };
     for (const auto& [name, solve] : solvers) {
-        if (name != "cuopt") testSolver(name, solve, ffclib::ConicForm::Primal);
+        testSolver(name, solve, ffclib::ConicForm::Primal);
         testSolver(name + " (dual program)", solve, ffclib::ConicForm::Dual);
         testSolver(name + " (reduced dual program)", solve, ffclib::ConicForm::ReducedDual);
     }

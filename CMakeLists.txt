@@ -3,11 +3,10 @@
 # the problems (src/ffclib/solver/); examples/solve.cpp shows its use.
 #
 #   cmake -S . -B build [-DFFCLIB_WITH_CLARABEL=ON -DFFCLIB_WITH_SCS=ON -DFFCLIB_WITH_QOCO=ON -DFFCLIB_WITH_CONICXX=ON]
-#         [-DFFCLIB_WITH_CUOPT=ON -DCUOPT_ROOT=<venv>]
 #   cmake --build build -j && ctest --test-dir build && cmake --install build --prefix <prefix>
 #
 # Eigen and HDF5 are taken from an installation or fetched (cmake/Dependencies.cmake). The conic solvers Clarabel
-# (needs Rust/cargo), SCS, QOCO and ConicXX are fetched, cuOpt is found in an installation. At top level ffclib is
+# (needs Rust/cargo), SCS, QOCO and ConicXX are fetched. At top level ffclib is
 # a shared library that carries the solvers and a fetched HDF5 (SCS's shared library is installed next to it); as a
 # subproject (add_subdirectory, FetchContent) it is static and builds neither tests nor examples. Link
 # ffclib::ffclib; installed: find_package(ffclib).
@@ -21,13 +20,12 @@ option(FFCLIB_WITH_CLARABEL "Conic solver Clarabel (fetched; needs Rust/cargo)" 
 option(FFCLIB_WITH_SCS "Conic solver SCS (fetched)" OFF)
 option(FFCLIB_WITH_QOCO "Conic solver QOCO (fetched)" OFF)
 option(FFCLIB_WITH_CONICXX "Conic solver ConicXX (fetched)" ON)
-option(FFCLIB_WITH_CUOPT "Conic solver NVIDIA cuOpt (GPU; an installed cuOpt >= 26.10.1, e.g. pip libcuopt-mathopt-cu12)" ON)
 option(FFCLIB_WITH_METIS "METIS ordering (an installed METIS 5, otherwise fetched with GKlib)" OFF)
 option(FFCLIB_WITH_OPENMP "Parallel sweeps of the Schur Gauss-Seidel solver with OpenMP (OFF: serial)" ON)
-option(FFCLIB_WITH_CUDA "Schur Gauss-Seidel solver on the GPU (CUDA >= 12.4, cuDSS >= 0.6)" ON)
+option(FFCLIB_WITH_CUDA "Schur Gauss-Seidel solver on the GPU (CUDA >= 12.4, cuDSS >= 1.0)" ON)
 option(FFCLIB_INSTALL "Install the library and its CMake package" ${PROJECT_IS_TOP_LEVEL})
 set(_ffclib_linked OFF)
-if(FFCLIB_WITH_CLARABEL OR FFCLIB_WITH_SCS OR FFCLIB_WITH_QOCO OR FFCLIB_WITH_CONICXX OR FFCLIB_WITH_CUOPT OR FFCLIB_WITH_METIS OR FFCLIB_WITH_CUDA)
+if(FFCLIB_WITH_CLARABEL OR FFCLIB_WITH_SCS OR FFCLIB_WITH_QOCO OR FFCLIB_WITH_CONICXX OR FFCLIB_WITH_METIS OR FFCLIB_WITH_CUDA)
     set(_ffclib_linked ON)
 endif()
 # A static ffclib would hand the solvers' and METIS's libraries on to its users, which the CMake package cannot carry.
@@ -43,7 +41,7 @@ if(PROJECT_IS_TOP_LEVEL AND NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYP
 endif()
 
 # ffclib's own modules by their path: a parent project may have modules of the same name in its CMAKE_MODULE_PATH.
-list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")  # FindCUOPT.cmake
+list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")  # FindCUDSS.cmake
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/Dependencies.cmake")
 # The CMake package of a static ffclib hands HDF5 on to its users and finds it with find_dependency().
 if(FFCLIB_INSTALL AND FFCLIB_FETCHED_HDF5 AND NOT FFCLIB_SHARED)
@@ -74,7 +72,7 @@ add_library(ffclib ${_ffclib_type}
 )
 add_library(ffclib::ffclib ALIAS ffclib)
 if(FFCLIB_SHARED)
-    # The installed library finds SCS's next to itself and cuOpt's where it was linked.
+    # The installed library finds SCS's next to itself and cuDSS where it was linked.
     set_target_properties(ffclib PROPERTIES VERSION ${PROJECT_VERSION} SOVERSION ${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR} INSTALL_RPATH "$ORIGIN" INSTALL_RPATH_USE_LINK_PATH TRUE)
     # Only ffclib's API is exported; the statically linked solvers (QOCO's AMD and QDLDL, Clarabel's Rust
     # runtime, ConicXX) stay local and cannot clash with other copies in the process.
@@ -103,7 +101,7 @@ if(FFCLIB_WITH_CUDA)
     endif()
     enable_language(CUDA)
     find_package(CUDAToolkit 12.4 REQUIRED)
-    find_package(CUDSS 0.6 REQUIRED)
+    find_package(CUDSS 1.0 REQUIRED)
     message(STATUS "ffclib: CUDA ${CUDAToolkit_VERSION}, cuDSS ${CUDSS_VERSION} (${CUDSS_LIBRARY})")
     target_sources(ffclib PRIVATE src/ffclib/solver/gpu/schur_gauss_seidel_gpu.cpp src/ffclib/solver/gpu/cudss_factor.cpp src/ffclib/solver/gpu/kernels.cu)
     set_target_properties(ffclib PROPERTIES CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED ON)

@@ -1,6 +1,6 @@
 # Finds NVIDIA cuDSS (library cudss, header cudss.h): its own CMake package if present, otherwise below CUDSS_ROOT
 # (CMake or environment variable), VIRTUAL_ENV and CONDA_PREFIX. Each may be a cuDSS installation, a conda prefix, a
-# Python virtual environment with the pip package nvidia-cudss-cu12 (headers and libcudss.so.0 in nvidia/cu12) or its
+# Python virtual environment with the pip package nvidia-cudss-cu12 (headers and libcudss.so.1 in nvidia/cu12) or its
 # site-packages directory.
 #
 # Defines CUDSS_FOUND, CUDSS_VERSION, CUDSS_INCLUDE_DIR, CUDSS_LIBRARY and the imported target CUDSS::CUDSS.
@@ -17,7 +17,7 @@ foreach(_r IN ITEMS "${CUDSS_ROOT}" "$ENV{CUDSS_ROOT}" "$ENV{VIRTUAL_ENV}" "$ENV
 endforeach()
 
 find_path(CUDSS_INCLUDE_DIR cudss.h HINTS ${_cudss_hints} PATH_SUFFIXES include)
-find_library(CUDSS_LIBRARY NAMES cudss libcudss.so.0 HINTS ${_cudss_hints} PATH_SUFFIXES lib64 lib)
+find_library(CUDSS_LIBRARY NAMES cudss libcudss.so.1 HINTS ${_cudss_hints} PATH_SUFFIXES lib64 lib)
 
 if(CUDSS_INCLUDE_DIR AND EXISTS "${CUDSS_INCLUDE_DIR}/cudss.h")
     file(STRINGS "${CUDSS_INCLUDE_DIR}/cudss.h" _cudss_ver REGEX "^#define CUDSS_VERSION_(MAJOR|MINOR|PATCH) +[0-9]+")

@@ -76,6 +76,8 @@ solver's v 3e-7). No solver needed it: cuOpt has no duals, but its dual cone pro
   `Result::errors` evaluated once at the end. All solvers take `atol`, `rtol` (conic: mapped to native tolerances). For the convexified law it is block coordinate
   descent on the convex dual (every update decreases it for 0 < ω < 2); for Coulomb no guarantee. Implemented
   (`gauss_seidel.*`, `test_gauss_seidel`, `examples/solve.cpp`).
+- cuOpt removed on `colored_GPU` (2026-12-11, user): hard-coded tolerances, and its pin cuDSS < 0.8 clashed with
+  cuDSS 1.0 in one process. The notes on cuOpt below are kept as the record.
 - Conic solvers (user: Clarabel, SCS, cuOpt, then QOCO, ConicXX; the CPU ones built by default at top level, OFF as
   a subproject so that CardilloCxx's export pulls in nothing), zero shift = convexified law, `ConicSettings` {tolerance,
   max_iterations, time_limit, verbose}, 0 = the solver's default; `converged` = the solver's success status (its own
@@ -163,7 +165,8 @@ root, untracked).
   `FWD_PERM` of iota, D⁻¹ by `SOLVE_DIAG` of ones. `--gpu-setup host` (default since 2026-12-11) builds Y with the CPU
   `SchurComplement`: the device setup was slower on all three benchmark problems (Grete, A100: net_wires 13.1 s
   against 3.7 s for the CPU setup with one thread; cuDSS analysis 4.9 s, dense forward solves 5.7 s) and is likely to
-  be removed, with cuDSS. cuDSS's limits for this (0.7): no access to L (only sizes, pivots,
+  be removed, with cuDSS. cuDSS's limits for this (0.7; release notes up to 1.0 add no sparse RHS and no access to L,
+  reordering still on the CPU; its Schur complement mode gives W, dense on one mechanism, not Y): no access to L (only sizes, pivots,
   inertia, permutations, elimination tree; D⁻¹ and P only through solve phases), dense right-hand sides only (every
   column a full pass over L; Y needs 3·n_c dense forward solves, 3·p with packing, p = n_c on one mechanism, while the
   CPU visits only each column's reach), analysis on the host (4.9 s on net_wires with our user permutation vs 0.8 s

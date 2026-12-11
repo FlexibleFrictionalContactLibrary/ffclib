@@ -1,6 +1,6 @@
 # The conic solvers, each behind FFCLIB_WITH_<NAME>: its source joins the library, which then defines
 # FFCLIB_WITH_<NAME> for its users. Clarabel, SCS, QOCO and ConicXX are fetched (a local checkout:
-# -DFETCHCONTENT_SOURCE_DIR_<NAME>=<path>), cuOpt is found in an installation (FindCUOPT.cmake, CUOPT_ROOT).
+# -DFETCHCONTENT_SOURCE_DIR_<NAME>=<path>).
 include(FetchContent)
 # The statically linked solvers end up in the shared ffclib.
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
@@ -78,15 +78,6 @@ if(FFCLIB_WITH_CONICXX)
     target_sources(ffclib PRIVATE src/ffclib/solver/conic/conicxx.cpp)
     target_link_libraries(ffclib PRIVATE conicxx::conicxx)
     target_compile_definitions(ffclib PUBLIC FFCLIB_WITH_CONICXX)
-endif()
-
-# cuOpt: the C API of its mathematical-optimization component; its header needs no CUDA toolkit.
-if(FFCLIB_WITH_CUOPT)
-    find_package(CUOPT 26.10.1 REQUIRED)
-    message(STATUS "ffclib: cuOpt ${CUOPT_VERSION} (${CUOPT_LIBRARY})")
-    target_sources(ffclib PRIVATE src/ffclib/solver/conic/cuopt.cpp)
-    target_link_libraries(ffclib PRIVATE CUOPT::CUOPT)
-    target_compile_definitions(ffclib PUBLIC FFCLIB_WITH_CUOPT)
 endif()
 
 # The solvers' headers are not ours to fix.

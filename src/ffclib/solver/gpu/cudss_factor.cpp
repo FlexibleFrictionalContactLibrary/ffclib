@@ -32,8 +32,8 @@ void CudssFactor::analyze(const CSC& lowerK, std::vector<int> order) {
     m_rowStart.upload(lowerK.outerIndexPtr(), static_cast<std::size_t>(m_n) + 1, m_stream);
     m_column.upload(lowerK.innerIndexPtr(), static_cast<std::size_t>(lowerK.nonZeros()), m_stream);
     m_value.upload(lowerK.valuePtr(), static_cast<std::size_t>(lowerK.nonZeros()), m_stream);
-    FFCLIB_CUDSS_CHECK(cudssMatrixCreateCsr(&m_matrix, m_n, m_n, lowerK.nonZeros(), m_rowStart.data(), nullptr, m_column.data(), m_value.data(), CUDA_R_32I, CUDA_R_64F, CUDSS_MTYPE_SYMMETRIC,
-                                            CUDSS_MVIEW_UPPER, CUDSS_BASE_ZERO));
+    FFCLIB_CUDSS_CHECK(cudssMatrixCreateCsr(&m_matrix, m_n, m_n, lowerK.nonZeros(), m_rowStart.data(), nullptr, m_column.data(), m_value.data(), CUDA_R_32I, CUDA_R_32I, CUDA_R_64F,
+                                            CUDSS_MTYPE_SYMMETRIC, CUDSS_MVIEW_UPPER, CUDSS_BASE_ZERO));
     // The dense matrices of the analysis and factorization are placeholders (cuDSS needs them, the phases do not
     // read them).
     DeviceBuffer<double> placeholder(static_cast<std::size_t>(m_n), m_stream);

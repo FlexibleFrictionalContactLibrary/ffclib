@@ -33,9 +33,6 @@
 #ifdef FFCLIB_WITH_CONICXX
 #include <ffclib/solver/conic/conicxx.hpp>
 #endif
-#ifdef FFCLIB_WITH_CUOPT
-#include <ffclib/solver/conic/cuopt.hpp>
-#endif
 
 namespace {
 
@@ -64,9 +61,6 @@ void printHelp(std::FILE* stream, const char* program) {
 #endif
 #ifdef FFCLIB_WITH_CONICXX
     std::fprintf(stream, ", conicxx");
-#endif
-#ifdef FFCLIB_WITH_CUOPT
-    std::fprintf(stream, ", cuopt");
 #endif
 #ifdef FFCLIB_WITH_CUDA
     std::fprintf(stream, ", schur-gauss-seidel-gpu");
@@ -108,8 +102,7 @@ void printHelp(std::FILE* stream, const char* program) {
                  "  --form primal|dual|reduced-dual\n"
                  "                         the program the conic solvers get: the cone program (velocity form), its\n"
                  "                         dual (v and the percussions as variables), or the dual without the copies\n"
-                 "                         of the compliant multipliers; default primal (cuopt: dual; it takes\n"
-                 "                         dual or reduced-dual)\n"
+                 "                         of the compliant multipliers; default primal\n"
                  "  --gpu-setup host|device\n"
                  "                         schur-gauss-seidel-gpu: factorization and Y by the CPU, copied to the\n"
                  "                         device (default), or by cuDSS on the device (much slower)\n"
@@ -143,7 +136,6 @@ int run(int argc, char** argv) {
     std::string name = "schur-gauss-seidel-project-soc", out;
     ffclib::GaussSeidelSettings gs;
     ffclib::ConicSettings conic;
-    bool formGiven = false;  // cuopt's default form is dual, not primal
     bool cold = false;
     ffclib::Ordering ordering = ffclib::Ordering::NestedDissection;
     ffclib::Sweep sweep = ffclib::Sweep::Sequential;
@@ -218,7 +210,6 @@ int run(int argc, char** argv) {
                 printHelp(stderr, argv[0]);
                 return 2;
             }
-            formGiven = true;
             conic.form = std::string(value) == "dual" ? ffclib::ConicForm::Dual : std::string(value) == "reduced-dual" ? ffclib::ConicForm::ReducedDual : ffclib::ConicForm::Primal;
         } else if (arg == "--ordering") {
             if (std::string(value) != "amd" && std::string(value) != "nd" && std::string(value) != "metis") {
@@ -318,14 +309,6 @@ int run(int argc, char** argv) {
              return res;
          }},
 #endif
-#ifdef FFCLIB_WITH_CUOPT
-        {"cuopt",
-         [&](const ffclib::Problem& pb, const ffclib::Solution*) {
-             ffclib::ConicSettings settings = conic;
-             if (!formGiven) settings.form = ffclib::ConicForm::Dual;
-             return ffclib::cuopt(pb, settings);
-         }},
-#endif
     };
     const Solve* solve = nullptr;
     for (const auto& [solverName, function] : solvers)
@@ -333,10 +316,6 @@ int run(int argc, char** argv) {
     if (!solve) {
         std::fprintf(stderr, "unknown solver %s\n\n", name.c_str());
         printHelp(stderr, argv[0]);
-        return 2;
-    }
-    if (name == "cuopt" && formGiven && conic.form == ffclib::ConicForm::Primal) {
-        std::fprintf(stderr, "cuopt takes --form dual or reduced-dual (it returns no duals, so the percussions must be variables)\n");
         return 2;
     }
 

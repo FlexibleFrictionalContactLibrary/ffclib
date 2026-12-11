@@ -18,16 +18,16 @@ contact geometry, time step, history) does not belong in it.
   `gpu/` (`schur_gauss_seidel_gpu`: the Schur solver on the GPU, cuDSS + CUDA kernels, behind `FFCLIB_WITH_CUDA`, OFF;
   `kernels.cu`, `cudss_factor`, `contact_math.hpp` = projection shared by host tests and device),
   `conic/` (`cone_program` = convexified problem in the velocity form + ConicSettings; `clarabel`, `scs`, `qoco`,
-  `conicxx`, `cuopt`, each behind `FFCLIB_WITH_<NAME>`: the CPU ones default ON at top level (user), cuOpt OFF; cuOpt
-  gets one of the two dual forms, dual or reduced dual, never the velocity form). More solvers will follow.
+  `conicxx`, each behind `FFCLIB_WITH_<NAME>`). More solvers will follow. On the GPU branch `colored_GPU` the defaults
+  suit Grete (ConicXX and CUDA ON, Clarabel, SCS, QOCO OFF); cuOpt was removed there (hard-coded tolerances, and its
+  pin cuDSS < 0.8 clashed with cuDSS 1.0).
 - `examples/solve.cpp` (target `ffclib_solve`) – read, solve (default: Schur Gauss–Seidel), print the errors; the file a user reads first.
 - `tests/` – `test_io` (round trip, fclib both directions via fetched fclib, checks, corrupt files), `test_error`
   (closed forms, dense reference), `test_gauss_seidel` (closed forms, random feasible problem, limits), `test_coloring`
   (coloring and group layout properties), `test_schur_gauss_seidel` (incl. colored = sequential in color order, bit for
   bit; relaxed/Jacobi: L_χ, monotone objective, threads), `test_schur_gauss_seidel_gpu` (GPU vs CPU iterates; exit 77 =
   skipped without a GPU), `test_conic`
-  (cone program equations; each built conic solver on the point mass and the random feasible problem, cuOpt skipped
-  without GPU). `common.hpp`: random problem, feasible random problem, closed-form point mass.
+  (cone program equations; each built conic solver on the point mass and the random feasible problem). `common.hpp`: random problem, feasible random problem, closed-form point mass.
 - `extras/` – the previous benchmark (old `cfc` library parts, apps, Python, scripts, notebooks, results, figures):
   hidden from review, untouched, not built (`extras/README.md`).
 - Problems: separate repository `FlexibleFrictionalContactLibrary/ffclib-library` (Git LFS, `Global/<producer>/<family>/`),
@@ -42,23 +42,26 @@ of the old benchmark). NVIDIA guides 00–04: `/home/jonas/Desktop/CardilloCxx/s
 ## Commands
 
 ```bash
-# all solvers (reusing CardilloCxx's fetched sources, incl. Clarabel's compiled Rust core; no download):
+# all solvers (reusing CardilloCxx's fetched sources, incl. Eigen 5 and Clarabel's compiled Rust core; no download):
 D=/home/jonas/Desktop/CardilloCxx/build/_deps
 cmake -S . -B build-solvers -DFETCHCONTENT_SOURCE_DIR_FCLIB=/home/jonas/Desktop/CardilloCxx-cfc/build/_deps/fclib-src \
-      -DFETCHCONTENT_SOURCE_DIR_CLARABEL=$D/clarabel-src -DFETCHCONTENT_SOURCE_DIR_SCS=$D/scs-src \
-      -DFETCHCONTENT_SOURCE_DIR_QOCO=$D/qoco-src -DFETCHCONTENT_SOURCE_DIR_CONICXX=$D/conicxx-src \
-      -DFFCLIB_WITH_CUOPT=ON -DCUOPT_ROOT=$HOME/venvs/cuopt
+      -DFETCHCONTENT_SOURCE_DIR_EIGEN3=$D/eigen-src -DFETCHCONTENT_SOURCE_DIR_CLARABEL=$D/clarabel-src \
+      -DFETCHCONTENT_SOURCE_DIR_SCS=$D/scs-src -DFETCHCONTENT_SOURCE_DIR_QOCO=$D/qoco-src \
+      -DFETCHCONTENT_SOURCE_DIR_CONICXX=$D/conicxx-src -DFFCLIB_WITH_CLARABEL=ON -DFFCLIB_WITH_SCS=ON \
+      -DFFCLIB_WITH_QOCO=ON -DFFCLIB_WITH_CONICXX=ON -DFFCLIB_WITH_CUDA=OFF
 cmake --build build-solvers -j4
 # without the conic solvers (the path without FFCLIB_WITH_*):
 cmake -S . -B build -DFETCHCONTENT_SOURCE_DIR_FCLIB=/home/jonas/Desktop/CardilloCxx-cfc/build/_deps/fclib-src \
-      -DFFCLIB_WITH_CLARABEL=OFF -DFFCLIB_WITH_SCS=OFF -DFFCLIB_WITH_QOCO=OFF -DFFCLIB_WITH_CONICXX=OFF
+      -DFETCHCONTENT_SOURCE_DIR_EIGEN3=$D/eigen-src -DFFCLIB_WITH_CLARABEL=OFF -DFFCLIB_WITH_SCS=OFF \
+      -DFFCLIB_WITH_QOCO=OFF -DFFCLIB_WITH_CONICXX=OFF -DFFCLIB_WITH_CUDA=OFF
 cmake --build build -j4
 ctest --test-dir build-solvers               # test_io, test_error, test_ordering, test_coloring, test_gauss_seidel, test_schur_gauss_seidel, test_local, test_conic
-# GPU solver (compiles locally with CUDA 12.9; runs only on Grete):
+# GPU solver (compiles locally with CUDA 12.9; runs only on Grete). cuDSS >= 1.0 (libcudss.so.1): a venv with
+# pip nvidia-cudss-cu12==1.0.0.35 ($HOME/venvs/cudss; the cuOpt venv has 0.7):
 cmake -S . -B build-cuda -DFETCHCONTENT_SOURCE_DIR_FCLIB=/home/jonas/Desktop/CardilloCxx-cfc/build/_deps/fclib-src \
-      -DFFCLIB_WITH_CLARABEL=OFF -DFFCLIB_WITH_SCS=OFF -DFFCLIB_WITH_QOCO=OFF -DFFCLIB_WITH_CONICXX=OFF \
+      -DFETCHCONTENT_SOURCE_DIR_EIGEN3=$D/eigen-src -DFFCLIB_WITH_CONICXX=OFF \
       -DFFCLIB_WITH_CUDA=ON -DCMAKE_CUDA_COMPILER=/usr/local/cuda-12.9/bin/nvcc -DCUDAToolkit_ROOT=/usr/local/cuda-12.9 \
-      -DCUDSS_ROOT=$HOME/venvs/cuopt -DCMAKE_CUDA_ARCHITECTURES=80
+      -DCUDSS_ROOT=$HOME/venvs/cudss -DCMAKE_CUDA_ARCHITECTURES=80
 OMP_NUM_THREADS=1 build-solvers/ffclib_solve ../ffclib-library/Global/CardilloCxx/domino/domino_small_000500.cfc.h5 --solver clarabel
 ```
 
@@ -73,8 +76,7 @@ OMP_NUM_THREADS=1 build-solvers/ffclib_solve ../ffclib-library/Global/CardilloCx
   warning-free: `FFCLIB_OMP` pragmas vanish, parameters used only by them are `[[maybe_unused]]`) and `build-cuda`.
 - Waiting for background jobs: never `pgrep -f "<pattern>"` in a loop (it matches its own command line).
 - `build-cfc/` is the build tree of the old library (binaries `cfc_info`, `cfc_solve`); delete when not needed.
-- No GPU on this workstation: cuOpt builds and links, but `cuOptSolve` returns no solution (code 4); solves only on
-  bwUniCluster. Before timing Clarabel: `ldd build-solvers/ffclib_solve | grep clarabel` must show `target/release`.
+- No GPU on this workstation: the GPU solver builds and links, its test exits 77 (skipped). Before timing Clarabel: `ldd build-solvers/ffclib_solve | grep clarabel` must show `target/release`.
 - Clarabel's Rust core prints one cargo warning; it is not ours (our code builds warning-free).
 - License Apache-2.0 (`LICENSE`, `NOTICE`); ConicXX is GPL-3.0. Top level builds the shared `libffclib` (installable with
   all solvers); as a subproject/FetchContent it is static (`design.md`, "License and packaging").

@@ -48,7 +48,7 @@ repository [ffclib-library](https://github.com/FlexibleFrictionalContactLibrary/
 fclib keeps its collection in fclib-library.
 
 **Status:** being refactored. Done: file format, reading and writing, error measures, solvers (Schur-complement
-Gauss–Seidel, the default; naive Gauss–Seidel/SOR; Clarabel, SCS, QOCO, ConicXX and cuOpt for the convexified law),
+Gauss–Seidel, the default; naive Gauss–Seidel/SOR; Clarabel, SCS, QOCO and ConicXX for the convexified law),
 `examples/solve.cpp`. `extras/` holds the previous benchmark,
 untouched and not built.
 
@@ -69,7 +69,7 @@ untouched and not built.
 | `src/ffclib/solver/gauss_seidel.hpp` | `gaussSeidel()`: naive projected Gauss–Seidel / SOR on the global problem (contacts and bilateral rows) |
 | `src/ffclib/solver/local.hpp` | `solveLocal()`: one contact's 3×3 problem (both laws) in closed form up to a quartic root |
 | `src/ffclib/solver/conic/cone_program.hpp` | the convexified problem as a cone program (`coneProgram()`), the dual of any cone program (`dualProgram()`), the reduced dual (`reducedDualProgram()`), `ConicSettings` |
-| `src/ffclib/solver/conic/clarabel.hpp`, `scs.hpp`, `qoco.hpp`, `conicxx.hpp`, `cuopt.hpp` | `clarabel()`, `scs()`, `qoco()`, `conicxx()` (CPU), `cuopt()` (GPU), each behind `FFCLIB_WITH_<NAME>` |
+| `src/ffclib/solver/conic/clarabel.hpp`, `scs.hpp`, `qoco.hpp`, `conicxx.hpp` | `clarabel()`, `scs()`, `qoco()`, `conicxx()`, each behind `FFCLIB_WITH_<NAME>` |
 
 ```cpp
 #include <ffclib/io.hpp>
@@ -97,9 +97,7 @@ convexified law and pass `atol`, `rtol` to their own stopping tests, which do no
 variables, the percussions the duals of the cone rows, `coneProgram()`) or its dual cone program (v and the
 percussions the variables, `dualProgram()`, built generically from any cone program) or the dual without the copies
 π = λ of the compliant multipliers (`reducedDualProgram()`), chosen by `ConicSettings::form`
-(`--form primal|dual|reduced-dual`). cuOpt gets one of the two dual forms, the dual (its default) or the reduced dual:
-it has no cone type (a second-order cone is a quadratic constraint for it) and returns no duals for problems with
-quadratic constraints, so the percussions must be variables; the velocity form throws (`cuopt.hpp`).
+(`--form primal|dual|reduced-dual`).
 
 **Parallel sweeps.** `SchurGaussSeidelSettings::sweep` (`--sweep`, `--threads N`) chooses how the contacts are
 visited. The contacts are split into groups; the groups are visited one after another, the contacts of a group in
@@ -242,16 +240,15 @@ cmake --install build --prefix <prefix>
 ```
 
 Conic solvers (all OFF by default): `-DFFCLIB_WITH_CLARABEL=ON` (needs Rust/cargo), `-DFFCLIB_WITH_SCS=ON`,
-`-DFFCLIB_WITH_QOCO=ON`, `-DFFCLIB_WITH_CONICXX=ON` (fetched; a local checkout: `-DFETCHCONTENT_SOURCE_DIR_<NAME>=<dir>`),
-`-DFFCLIB_WITH_CUOPT=ON -DCUOPT_ROOT=<venv or conda prefix>` (cuOpt ≥ 26.10.1, e.g. pip `libcuopt-mathopt-cu12`; solves
-only with an NVIDIA GPU). A top-level build makes the shared `libffclib`, which carries Clarabel, QOCO and ConicXX
+`-DFFCLIB_WITH_QOCO=ON`, `-DFFCLIB_WITH_CONICXX=ON` (fetched; a local checkout: `-DFETCHCONTENT_SOURCE_DIR_<NAME>=<dir>`).
+A top-level build makes the shared `libffclib`, which carries Clarabel, QOCO and ConicXX
 and exports only `ffclib::` symbols; SCS's `libscsdir` is installed next to it. The built solvers are visible to
 users as the compile definitions `FFCLIB_WITH_<NAME>`.
 
 **OpenMP** (`FFCLIB_WITH_OPENMP`, default ON; needs a compiler with OpenMP): threads for the parallel sweeps. With
 `-DFFCLIB_WITH_OPENMP=OFF` ffclib builds without it and runs everything in one thread, with the same results.
 
-**CUDA** (optional, `-DFFCLIB_WITH_CUDA=ON`): the GPU solver. Needs the CUDA toolkit ≥ 12.4 and cuDSS ≥ 0.6 (pip
+**CUDA** (optional, `-DFFCLIB_WITH_CUDA=ON`): the GPU solver. Needs the CUDA toolkit ≥ 12.4 and cuDSS ≥ 1.0 (pip
 `nvidia-cudss-cu12`, conda `libcudss`, or NVIDIA's archive; another prefix: `-DCUDSS_ROOT=<prefix>`); architectures
 `-DCMAKE_CUDA_ARCHITECTURES` (default 80;90). `test_schur_gauss_seidel_gpu` is skipped without a GPU.
 
@@ -294,6 +291,6 @@ target_link_libraries(app PRIVATE ffclib::ffclib)
 
 ## License
 
-Apache License 2.0 (`LICENSE`), as fclib. The optional solvers keep their licenses (`NOTICE`): Clarabel and cuOpt
+Apache License 2.0 (`LICENSE`), as fclib. The optional solvers keep their licenses (`NOTICE`): Clarabel
 Apache 2.0, SCS MIT, QOCO BSD 3-Clause, **ConicXX GNU GPL v3.0** — binaries built with `FFCLIB_WITH_CONICXX` are a
 combined work under the GPL v3.0.

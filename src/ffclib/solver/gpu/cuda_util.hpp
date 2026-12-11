@@ -31,6 +31,8 @@ inline const char* cudssStatusName(cudssStatus_t status) {
             return "execution failed";
         case CUDSS_STATUS_INTERNAL_ERROR:
             return "internal error";
+        case CUDSS_STATUS_IR_FAILED:
+            return "iterative refinement failed";
     }
     return "unknown status";
 }

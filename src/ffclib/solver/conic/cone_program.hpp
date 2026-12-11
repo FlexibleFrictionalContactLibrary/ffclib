@@ -32,8 +32,7 @@ namespace ffclib {
 
 // Settings of the conic solvers. They go to each solver's own stopping test, which is not the error of
 // error.hpp; 0 keeps the solver's default. atol and rtol set the solver's absolute and relative tolerances
-// (Clarabel, ConicXX: gap_abs = atol, gap_rel = feas = rtol; SCS: eps_abs, eps_rel; QOCO: abstol, reltol;
-// cuOpt: the absolute and relative primal, dual and gap tolerances).
+// (Clarabel, ConicXX: gap_abs = atol, gap_rel = feas = rtol; SCS: eps_abs, eps_rel; QOCO: abstol, reltol).
 //
 // The solvers' tests are residuals of the KKT conditions of the cone program, scaled by the largest data and
 // iterates (Clarabel, ConicXX: 2-norms of q, x, z; QOCO: infinity norms, the gap relative to the objective
@@ -44,8 +43,7 @@ namespace ffclib {
 // sqrt(gap / (nc rho_c)): it falls only with the square root of the gap.
 // The program a conic solver gets: the cone program of coneProgram() (velocity form: v the variables, the
 // percussions the duals of the cone rows), its dual of dualProgram() (v and the percussions the variables), or the
-// dual reduced by the copies pi = lambda of the compliant rows (reducedDualProgram()). cuOpt takes only the two dual
-// forms (cuopt.hpp).
+// dual reduced by the copies pi = lambda of the compliant rows (reducedDualProgram()).
 enum class ConicForm { Primal, Dual, ReducedDual };
 
 struct ConicSettings {
