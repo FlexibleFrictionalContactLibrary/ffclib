@@ -13,6 +13,10 @@ CudssFactor::CudssFactor(cudaStream_t stream) : m_stream(stream) {
     FFCLIB_CUDSS_CHECK(cudssDataCreate(m_handle, &m_data));
     cudssPivotType_t pivot = CUDSS_PIVOT_NONE;
     FFCLIB_CUDSS_CHECK(cudssConfigSet(m_config, CUDSS_CONFIG_PIVOT_TYPE, &pivot, sizeof pivot));
+    // No matching (cuDSS's default picks one): its permutation would move the rows without compliance away from their
+    // place behind their velocities in the user permutation.
+    cudssMatchingAlg_t matching = CUDSS_MATCHING_ALG_NONE;
+    FFCLIB_CUDSS_CHECK(cudssConfigSet(m_config, CUDSS_CONFIG_MATCHING_ALG, &matching, sizeof matching));
     int steps = 0;  // no refinement in the setup solves
     FFCLIB_CUDSS_CHECK(cudssConfigSet(m_config, CUDSS_CONFIG_IR_N_STEPS, &steps, sizeof steps));
 }

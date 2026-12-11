@@ -28,7 +28,8 @@ if(CUDSS_INCLUDE_DIR AND EXISTS "${CUDSS_INCLUDE_DIR}/cudss.h")
 endif()
 
 include(FindPackageHandleStandardArgs)
-find_package_handle_standard_args(CUDSS REQUIRED_VARS CUDSS_LIBRARY CUDSS_INCLUDE_DIR VERSION_VAR CUDSS_VERSION)
+find_package_handle_standard_args(CUDSS REQUIRED_VARS CUDSS_LIBRARY CUDSS_INCLUDE_DIR VERSION_VAR CUDSS_VERSION
+    REASON_FAILURE_MESSAGE "set CUDSS_ROOT to a cuDSS installation or to a Python venv with pip nvidia-cudss-cu12")
 
 if(CUDSS_FOUND AND NOT TARGET CUDSS::CUDSS)
     add_library(CUDSS::CUDSS UNKNOWN IMPORTED)
