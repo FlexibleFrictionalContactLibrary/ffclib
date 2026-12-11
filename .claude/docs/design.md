@@ -160,8 +160,14 @@ root, untracked).
   compliance behind their velocities) as `CUDSS_DATA_USER_PERM`, the upper view of the lower CSC; inertia checked when
   cuDSS reports it; the blocked-contact test of the CPU (`checkNotBlocked`) on the host after ρ_c. Y explicit, built on the device: contacts in disjoint components of K share right-hand
   sides (packing = `colorContacts` on components), FWD solves in chunks bounded by memory, the permutation by
-  `FWD_PERM` of iota, D⁻¹ by `SOLVE_DIAG` of ones. `--gpu-setup host` builds Y with the CPU `SchurComplement` (reference
-  and fallback). One warp per contact; small groups run in one block (tail kernel); the iteration's control (stopping
+  `FWD_PERM` of iota, D⁻¹ by `SOLVE_DIAG` of ones. `--gpu-setup host` (default since 2026-12-11) builds Y with the CPU
+  `SchurComplement`: the device setup was slower on all three benchmark problems (Grete, A100: net_wires 13.1 s
+  against 3.7 s for the CPU setup with one thread; cuDSS analysis 4.9 s, dense forward solves 5.7 s) and is likely to
+  be removed, with cuDSS. cuDSS's limits for this (0.7): no access to L (only sizes, pivots,
+  inertia, permutations, elimination tree; D⁻¹ and P only through solve phases), dense right-hand sides only (every
+  column a full pass over L; Y needs 3·n_c dense forward solves, 3·p with packing, p = n_c on one mechanism, while the
+  CPU visits only each column's reach), analysis on the host (4.9 s on net_wires with our user permutation vs 0.8 s
+  for the CPU's whole analysis). Float would not help (needless work, stiff K needs double). One warp per contact; small groups run in one block (tail kernel); the iteration's control (stopping
   test, confirmation, restart) is a one-thread kernel so `check_interval` sweeps form one CUDA graph; the host polls
   the done flag pipelined through pinned memory. Unverified on hardware: cuDSS phase semantics, that cuDSS keeps
   the user permutation (FWD_PERM of iota = `factorOrder` up to reordering within the elimination tree), INERTIA with

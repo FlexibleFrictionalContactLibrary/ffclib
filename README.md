@@ -121,10 +121,11 @@ gives few large groups (slinky_000950: 73 colors, L_χ ≤ 3.6, as many sweeps a
 these problems and converges much more slowly. The status gives the groups, the shared rows, L_χ and the wall times
 of setup (analysis, factorization, contact blocks, coloring, power iteration), sweeps and balance.
 
-**GPU** (`FFCLIB_WITH_CUDA`, `--solver schur-gauss-seidel-gpu`): factorization with cuDSS, Y by packed forward
-substitutions on the device, one warp per contact, the control of the iteration (stopping test, confirmation sweep,
+**GPU** (`FFCLIB_WITH_CUDA`, `--solver schur-gauss-seidel-gpu`): factorization and Y on the CPU, copied to the device,
+one warp per contact, the control of the iteration (stopping test, confirmation sweep,
 Nesterov's restart) in a kernel, `check_interval` sweeps per CUDA graph. Sweeps `colored` (default), `relaxed`,
-`jacobi`; the iterates agree with the CPU solver to rounding. `--gpu-setup host` builds Y on the CPU instead,
+`jacobi`; the iterates agree with the CPU solver to rounding. `--gpu-setup device` builds factorization and Y with cuDSS and packed forward
+substitutions on the device instead (much slower on the benchmark problems, likely to be removed),
 `--timings` prints the time of every phase (context, upload, analysis, factorization, forward solves, extraction,
 contact blocks, coloring, power iteration, sweeps, balance, download).
 

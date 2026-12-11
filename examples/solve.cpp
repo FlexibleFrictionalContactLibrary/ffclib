@@ -110,9 +110,9 @@ void printHelp(std::FILE* stream, const char* program) {
                  "                         dual (v and the percussions as variables), or the dual without the copies\n"
                  "                         of the compliant multipliers; default primal (cuopt: dual; it takes\n"
                  "                         dual or reduced-dual)\n"
-                 "  --gpu-setup device|host\n"
-                 "                         schur-gauss-seidel-gpu: factorization and Y by cuDSS on the device\n"
-                 "                         (default) or by the CPU, copied to the device\n"
+                 "  --gpu-setup host|device\n"
+                 "                         schur-gauss-seidel-gpu: factorization and Y by the CPU, copied to the\n"
+                 "                         device (default), or by cuDSS on the device (much slower)\n"
                  "  --check-interval N     schur-gauss-seidel-gpu: sweeps between two reads of the device's state\n"
                  "                         (default 10)\n"
                  "  --no-graphs            schur-gauss-seidel-gpu: launch the kernels one by one, without CUDA graphs\n"
@@ -150,7 +150,7 @@ int run(int argc, char** argv) {
     int threads = 0, interfaceMultiplicity = ffclib::SchurGaussSeidelSettings{}.interface_multiplicity;
     double stepBound = ffclib::SchurGaussSeidelSettings{}.step_bound;
     // schur-gauss-seidel-gpu (unused in a build without CUDA)
-    std::string gpuSetup = "device";
+    std::string gpuSetup = "host";
     [[maybe_unused]] int checkInterval = ffclib::GpuSettings{}.check_interval;
     [[maybe_unused]] bool graphs = true, timings = false;
     for (int i = 2; i < argc; ++i) {
@@ -172,7 +172,8 @@ int run(int argc, char** argv) {
             timings = true;
             continue;
         }
-        static const std::vector<std::string> kValued = {"--solver", "--atol", "--rtol", "--max-iterations", "--out", "--law", "--relaxation", "--form", "--ordering", "--sweep", "--threads", "--interface-multiplicity", "--step-bound", "--gpu-setup", "--check-interval"};
+        static const std::vector<std::string> kValued = {"--solver",   "--atol",  "--rtol",    "--max-iterations",         "--out",        "--law",       "--relaxation",    "--form",
+                                                         "--ordering", "--sweep", "--threads", "--interface-multiplicity", "--step-bound", "--gpu-setup", "--check-interval"};
         if (std::find(kValued.begin(), kValued.end(), arg) == kValued.end()) {
             if (arg.rfind("--", 0) != 0)
                 std::fprintf(stderr, "unexpected argument %s (the switches --cold and --no-nesterov take no value)\n\n", arg.c_str());
@@ -227,8 +228,10 @@ int run(int argc, char** argv) {
             }
             ordering = std::string(value) == "amd" ? ffclib::Ordering::AMD : std::string(value) == "metis" ? ffclib::Ordering::METIS : ffclib::Ordering::NestedDissection;
         } else if (arg == "--sweep") {
-            static const std::vector<std::pair<std::string, ffclib::Sweep>> kSweeps = {
-                {"sequential", ffclib::Sweep::Sequential}, {"colored", ffclib::Sweep::Colored}, {"relaxed", ffclib::Sweep::Relaxed}, {"jacobi", ffclib::Sweep::Jacobi}};
+            static const std::vector<std::pair<std::string, ffclib::Sweep>> kSweeps = {{"sequential", ffclib::Sweep::Sequential},
+                                                                                       {"colored", ffclib::Sweep::Colored},
+                                                                                       {"relaxed", ffclib::Sweep::Relaxed},
+                                                                                       {"jacobi", ffclib::Sweep::Jacobi}};
             const auto found = std::find_if(kSweeps.begin(), kSweeps.end(), [&](const auto& entry) { return entry.first == value; });
             if (found == kSweeps.end()) {
                 std::fprintf(stderr, "unknown sweep %s\n\n", value);
@@ -249,8 +252,7 @@ int run(int argc, char** argv) {
                 printHelp(stderr, argv[0]);
                 return 2;
             }
-        }
-        else if (arg == "--check-interval")
+        } else if (arg == "--check-interval")
             checkInterval = number([](const std::string& v) { return std::stoi(v); });
         else if (arg == "--relaxation")
             gs.relaxation = number([](const std::string& v) { return std::stod(v); });
@@ -305,7 +307,7 @@ int run(int argc, char** argv) {
         {"schur-gauss-seidel-gpu",
          [&](const ffclib::Problem& pb, const ffclib::Solution* guess) {
              ffclib::GpuSettings gpu;
-             gpu.setup = gpuSetup == "host" ? ffclib::GpuSetup::Host : ffclib::GpuSetup::Device;
+             gpu.setup = gpuSetup == "device" ? ffclib::GpuSetup::Device : ffclib::GpuSetup::Host;
              gpu.check_interval = checkInterval;
              gpu.cuda_graphs = graphs;
              ffclib::SchurGaussSeidelSettings settings = schurSettings(ffclib::LocalSolver::ProjectSoc);

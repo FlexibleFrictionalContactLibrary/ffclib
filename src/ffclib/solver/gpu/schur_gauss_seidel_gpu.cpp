@@ -26,9 +26,9 @@ namespace {
 using gpu::DeviceBuffer;
 using gpu::StreamTimer;
 
-// A group runs inside the single-block tail kernel if its contacts and shared rows together are at most this many: the
-// 32 warps of the block take a few rounds for them, about the cost of the two kernel launches of a group of its own.
-constexpr int kTailItems = 1024;
+// A group runs inside the single-block tail kernel if its contacts and shared rows together are at most this many: one
+// round of the 32 warps of the block. Larger groups get kernels of their own, spread over all multiprocessors.
+constexpr int kTailItems = 32;
 // Iterations of the power iteration between two reads of its Rayleigh quotients.
 constexpr int kPowerBatch = 10;
 

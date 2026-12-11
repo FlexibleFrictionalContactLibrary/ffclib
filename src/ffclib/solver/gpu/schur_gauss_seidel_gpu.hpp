@@ -15,6 +15,7 @@
 // order, and the device may contract products into fused multiply-adds).
 //
 // Setup (GpuSetup):
+// - Host (default): the CPU's factorization and Y (schur.hpp), copied to the device.
 // - Device: K = [M, G; G^T, -C] is analyzed and factorized by cuDSS in the CPU's elimination order (schur.hpp:
 //   factorOrder with settings.ordering; rows without compliance behind their velocities), without pivoting (1 x 1
 //   pivots; checked by the inertia (nv, nb) and no perturbed pivots). q = w + H^T v_0 from one
@@ -24,9 +25,9 @@
 //   each contact's part is recovered exactly on the rows of its components); the packing is a coloring of the
 //   contacts by their components (coloring.hpp), with at least as many colors as contacts on one component. Rows of
 //   Y_c with max_i |y_ji| <= y_drop_tolerance * max_(j,i) |y_ji| are dropped (zeros of the exact Y that come out as
-//   rounding noise in another summation order). Blocked contacts are rejected as on the CPU (schur.hpp).
-// - Host: the CPU's factorization and Y (schur.hpp), copied to the device. It separates the speed of the iteration
-//   from that of the setup and is the reference of the Device setup.
+//   rounding noise in another summation order). Blocked contacts are rejected as on the CPU (schur.hpp). Much slower
+//   than Host on the benchmark problems (cuDSS's analysis and the dense forward solves; net_wires_002452 on an A100:
+//   13.1 s against 3.7 s for the CPU setup with one thread) and likely to be removed.
 //
 // Iteration. One CUDA stream, no host decision per sweep: a sweep is one kernel per group (a warp per contact:
 // gather, projection, scatter on its exclusive rows), one per group with shared rows (a warp per shared row), runs of
@@ -45,7 +46,7 @@ namespace ffclib {
 enum class GpuSetup { Device, Host };
 
 struct GpuSettings {
-    GpuSetup setup{GpuSetup::Device};
+    GpuSetup setup{GpuSetup::Host};
     int check_interval{10};          // sweeps per batch between two reads of the control state; >= 1
     bool cuda_graphs{true};          // launch each batch as one CUDA graph (fewer launch costs)
     double y_drop_tolerance{1e-14};  // Device setup: relative threshold of the rows of Y_c (above); >= 0
