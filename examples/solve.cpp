@@ -109,8 +109,10 @@ void printHelp(std::FILE* stream, const char* program) {
                  "  --check-interval N     schur-gauss-seidel-gpu: sweeps between two reads of the device's state\n"
                  "                         (default 10)\n"
                  "  --no-graphs            schur-gauss-seidel-gpu: launch the kernels one by one, without CUDA graphs\n"
-                 "  --atomic-shared-rows   schur-gauss-seidel-gpu: update the rows shared within a group by contact with\n"
-                 "                         atomicAdd (balanced, but the rounding varies from run to run)\n"
+                 "  --deterministic-shared-rows\n"
+                 "                         schur-gauss-seidel-gpu: update the rows shared within a group row by row in\n"
+                 "                         a fixed order instead of by contact with atomicAdd (slower, the same rounding\n"
+                 "                         in every run)\n"
                  "  --timings              schur-gauss-seidel-gpu: print the timings as \"name value\" lines\n"
                  "  --cold                 start from zero instead of the file's first guess (Gauss-Seidel solvers);\n"
                  "                         a switch without value\n"
@@ -146,7 +148,7 @@ int run(int argc, char** argv) {
     // schur-gauss-seidel-gpu (unused in a build without CUDA)
     std::string gpuSetup = "host";
     [[maybe_unused]] int checkInterval = ffclib::GpuSettings{}.check_interval;
-    [[maybe_unused]] bool graphs = true, timings = false, atomicShared = false;
+    [[maybe_unused]] bool graphs = true, timings = false, atomicShared = true;
     for (int i = 2; i < argc; ++i) {
         const std::string arg = argv[i];
         const char* value = i + 1 < argc ? argv[i + 1] : "";
@@ -166,8 +168,8 @@ int run(int argc, char** argv) {
             timings = true;
             continue;
         }
-        if (arg == "--atomic-shared-rows") {
-            atomicShared = true;
+        if (arg == "--deterministic-shared-rows") {
+            atomicShared = false;
             continue;
         }
         static const std::vector<std::string> kValued = {"--solver",   "--atol",  "--rtol",    "--max-iterations",         "--out",        "--law",       "--relaxation",    "--form",

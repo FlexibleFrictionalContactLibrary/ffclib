@@ -648,16 +648,16 @@ Result schurGaussSeidelGpu(const Problem& pb, const SchurGaussSeidelSettings& st
 
     const Vector rho = Eigen::Map<const Vector>(blocks.rho.data(), nc);
     res.errors = errors(pb, s, rho);
-    char text[640];
-    const double largestL = L.empty() ? 0 : *std::max_element(L.begin(), L.end());
-    std::snprintf(
-        text, sizeof text,
-        " (GPU, %s setup%s, %s sweep, Y_c rows %ld, %d colors, shared rows %d, L_chi up to %.4g; setup %.3f s: upload %.3f s, analysis %.3f s, factorization %.3f s, solves %.3f s, packing %.3f s "
-        "(%d components, %d packing colors), forward solves %.3f s, extraction %.3f s, blocks %.3f s, coloring %.3f s, arrangement %.3f s, power iteration %.3f s; sweeps %.3f s (waiting "
-        "%.3f s), balance %.3f s, download %.3f s; context %.3f s, not counted)",
-        gs.setup == GpuSetup::Device ? "device" : "host", factor && !factor->inertiaChecked() ? " (inertia not reported by cuDSS)" : "", sweepName(st.sweep), time.nnzY, time.colors, time.sharedRows,
-        largestL, time.setup(), time.upload, time.analysis, time.factorization, time.solve, time.packing, time.components, time.packingColors, time.forward, time.extraction, time.blocks,
-        time.coloring, time.arrangement, time.power, time.sweeps, time.waiting, time.balance, time.download, time.context);
+    char text[640], coupling[64] = "exact colors";
+    if (!L.empty()) std::snprintf(coupling, sizeof coupling, "L_chi up to %.4g", *std::max_element(L.begin(), L.end()));
+    std::snprintf(text, sizeof text,
+                  " (GPU, %s setup%s, %s sweep, Y_c rows %ld, %d colors, shared rows %d%s, %s; setup %.3f s: upload %.3f s, analysis %.3f s, factorization %.3f s, solves %.3f s, packing %.3f s "
+                  "(%d components, %d packing colors), forward solves %.3f s, extraction %.3f s, blocks %.3f s, coloring %.3f s, arrangement %.3f s, power iteration %.3f s; sweeps %.3f s (waiting "
+                  "%.3f s), balance %.3f s, download %.3f s; context %.3f s, not counted)",
+                  gs.setup == GpuSetup::Device ? "device" : "host", factor && !factor->inertiaChecked() ? " (inertia not reported by cuDSS)" : "", sweepName(st.sweep), time.nnzY, time.colors,
+                  time.sharedRows, time.sharedRows > 0 && gs.atomic_shared_rows ? " (atomic)" : "", coupling, time.setup(), time.upload, time.analysis, time.factorization, time.solve, time.packing,
+                  time.components, time.packingColors, time.forward, time.extraction, time.blocks, time.coloring, time.arrangement, time.power, time.sweeps, time.waiting, time.balance, time.download,
+                  time.context);
     res.status += text;
     if (timings) *timings = time;
     return res;

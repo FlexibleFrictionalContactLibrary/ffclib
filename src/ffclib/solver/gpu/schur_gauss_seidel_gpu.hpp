@@ -30,14 +30,17 @@
 //   setup with one thread) and likely to be removed.
 //
 // Iteration. One CUDA stream, no host decision per sweep: a sweep is one kernel per group (a warp per contact:
-// gather, projection, scatter on its exclusive rows), one per group with shared rows (a warp per shared row; with
-// atomic_shared_rows a warp per contact adding its terms with atomicAdd: the same iteration, balanced over the
-// contacts where a few rows are shared by many of them, but the order of a row's terms, and so its rounding, varies
-// from run to run), runs of small groups merged into one single-block kernel with block barriers between them, then a
-// one-thread control kernel that mirrors the CPU loop (stopping test, confirmation, Nesterov's restart, divergence)
-// and writes the next action, and the kernels of that action (recompute t from r; extrapolate or reset the momentum). All kernels return at once after the
-// control kernel has stopped the iteration. The host enqueues the sweeps in batches of check_interval (one CUDA graph
-// per batch), reads the control state after each batch while the next one runs, and stops when it says done.
+// gather, projection, scatter on its exclusive rows), one per group with shared rows, runs of small groups merged into
+// one single-block kernel with block barriers between them, then a one-thread control kernel that mirrors the CPU loop
+// (stopping test, confirmation, Nesterov's restart, divergence) and writes the next action, and the kernels of that
+// action (recompute t from r; extrapolate or reset the momentum). The shared rows of a group with kernels of its own
+// are updated by a warp per contact adding its terms with atomicAdd (atomic_shared_rows, the default): balanced over
+// the contacts where a few rows are shared by many of them, but the order of a row's terms, and so its rounding, varies
+// from run to run. Without it, and in the single-block kernel, a warp per shared row adds them in the order of the
+// contacts (the CPU's order, the same rounding in every run). Either way the iteration is the same. All kernels return
+// at once after the control kernel has stopped the iteration. The host enqueues the sweeps in batches of
+// check_interval (one CUDA graph per batch), reads the control state after each batch while the next one runs, and
+// stops when it says done.
 //
 // Timings (GpuTimings): the parts of the solve measured with CUDA events on the solver stream (host parts with a steady
 // clock). The context (CUDA context, stream, cuDSS handle) is created before the timer starts and is not part of
@@ -51,7 +54,7 @@ struct GpuSettings {
     GpuSetup setup{GpuSetup::Host};
     int check_interval{10};          // sweeps per batch between two reads of the control state; >= 1
     bool cuda_graphs{true};          // launch each batch as one CUDA graph (fewer launch costs)
-    bool atomic_shared_rows{false};  // groups with kernels of their own: shared rows by contact with atomicAdd (above)
+    bool atomic_shared_rows{true};   // groups with kernels of their own: shared rows by contact with atomicAdd (above)
     double y_drop_tolerance{1e-14};  // Device setup: relative threshold of the rows of Y_c (above); >= 0
     double y_chunk_bytes{0};         // Device setup: dense right-hand sides per forward solve; 0: a quarter of the free memory, at most 2 GB
     int device{0};
