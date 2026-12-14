@@ -106,6 +106,11 @@ if(FFCLIB_WITH_CUDA)
     target_sources(ffclib PRIVATE src/ffclib/solver/gpu/schur_gauss_seidel_gpu.cpp src/ffclib/solver/gpu/cudss_factor.cpp src/ffclib/solver/gpu/kernels.cu)
     set_target_properties(ffclib PROPERTIES CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED ON)
     target_link_libraries(ffclib PRIVATE CUDA::cudart CUDSS::CUDSS)
+    # cuDSS >= 1.0 needs the toolkit's cuBLAS and NVRTC and has no RPATH to them (only to the pip packages' folders):
+    # as direct dependencies of ffclib they are found through its RPATH, without LD_LIBRARY_PATH. ffclib calls neither,
+    # so a linker that drops unused libraries (--as-needed, the default of some toolchains) must keep them.
+    target_link_libraries(ffclib PRIVATE CUDA::cublas CUDA::nvrtc)
+    target_link_options(ffclib PRIVATE LINKER:--no-as-needed)
     target_compile_definitions(ffclib PUBLIC FFCLIB_WITH_CUDA)
     target_compile_options(ffclib PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:-lineinfo -Xcompiler=-Wall,-Wextra>)
     set_property(TARGET ffclib PROPERTY CUDA_ARCHITECTURES "${CMAKE_CUDA_ARCHITECTURES}")
