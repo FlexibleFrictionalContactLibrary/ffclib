@@ -555,6 +555,7 @@ Result schurGaussSeidelGpu(const Problem& pb, const SchurGaussSeidelSettings& st
     method.atol = st.atol;
     method.rtol = st.rtol;
     method.errorGrowth = Nesterov::kErrorGrowth;
+    method.divergenceGrowth = kDivergenceGrowth;
     method.maxSweeps = st.max_sweeps;
 
     // One sweep: the groups (runs of small groups in one tail kernel), control, refresh, momentum.
@@ -567,7 +568,8 @@ Result schurGaussSeidelGpu(const Problem& pb, const SchurGaussSeidelSettings& st
                 gpu::launchTail(view, state, method, dControl.data(), dAccumulator.data(), g, last, stream);
                 g = last;
             } else {
-                gpu::launchGroup(view, state, method, dControl.data(), dAccumulator.data(), layout.start[g], layout.start[g + 1], layout.sharedStart[g], layout.sharedStart[g + 1], omega[g], stream);
+                gpu::launchGroup(view, state, method, dControl.data(), dAccumulator.data(), layout.start[g], layout.start[g + 1], layout.sharedStart[g], layout.sharedStart[g + 1], omega[g],
+                                 gs.atomic_shared_rows, stream);
                 ++g;
             }
         }
@@ -619,7 +621,7 @@ Result schurGaussSeidelGpu(const Problem& pb, const SchurGaussSeidelSettings& st
     Result res;
     res.iterations = last.iterations;
     res.converged = last.status == gpu::kConverged;
-    res.status = last.status == gpu::kConverged ? "converged" : last.status == gpu::kDiverged ? "diverged (NaN)" : "sweep limit";
+    res.status = last.status == gpu::kConverged ? "converged" : last.status == gpu::kDiverged ? "diverged" : "sweep limit";
 
     // r in the problem's order, and the final balance.
     part = std::chrono::steady_clock::now();

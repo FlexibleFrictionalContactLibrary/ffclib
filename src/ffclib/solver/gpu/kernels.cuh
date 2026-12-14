@@ -45,7 +45,8 @@ struct Method {
     bool coulomb{true};
     bool nesterov{true};
     double relaxation{1}, atol{0}, rtol{0};
-    double errorGrowth{0};  // Nesterov::kErrorGrowth
+    double errorGrowth{0};       // Nesterov::kErrorGrowth
+    double divergenceGrowth{0};  // kDivergenceGrowth (solver.hpp)
     int maxSweeps{0};
 };
 
@@ -64,19 +65,22 @@ struct Control {
     int action{0};
     int extrapolated{0};
     double a{1}, beta{0}, errorBefore{0};  // errorBefore: +inf at the start (set by the host)
+    double errorFirst{0};                  // the absolute error of the first sweep
 };
 
-// The sums of a sweep: the largest relative and absolute error (bit patterns of nonnegative doubles, whose order is
-// that of the values; a NaN is larger than all), the restart test's direction, whether r changed.
+// The sums of a sweep: the largest excess of an error over its tolerance (0: converged) and the largest absolute error
+// (bit patterns of nonnegative doubles, whose order is that of the values; a NaN is larger than all), the restart
+// test's direction, whether r changed.
 struct Accumulator {
-    unsigned long long relative{0}, absolute{0};
+    unsigned long long excess{0}, absolute{0};
     double direction{0};
     int changed{0};
 };
 
-// One group's contact visits (a warp per contact) and, if it has shared rows, their update (a warp per row).
+// One group's contact visits (a warp per contact) and, if it has shared rows, their update: a warp per row, the terms
+// in the order of the contacts; or with atomicShared a warp per contact, atomicAdd on the rows.
 void launchGroup(const BlocksView& b, const StateView& s, const Method& m, const Control* control, Accumulator* acc, int begin, int end, int sharedBegin, int sharedEnd, double omega,
-                 cudaStream_t stream);
+                 bool atomicShared, cudaStream_t stream);
 // The groups firstGroup, ..., lastGroup - 1 in one block, block barriers between the phases.
 void launchTail(const BlocksView& b, const StateView& s, const Method& m, const Control* control, Accumulator* acc, int firstGroup, int lastGroup, cudaStream_t stream);
 void launchControl(const Method& m, Control* control, Accumulator* acc, cudaStream_t stream);

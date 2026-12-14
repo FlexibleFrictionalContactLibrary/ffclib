@@ -57,15 +57,15 @@ __device__ void store3(double* x, long long i, Vec3 v) {
 
 // The sums of one thread (lane 0 of the warps that visit contacts), merged per block and then into the Accumulator.
 struct Local {
-    double relative{0}, absolute{0}, direction{0};
+    double excess{0}, absolute{0}, direction{0};
     int changed{0};
 
     __device__ void addContact(Vec3 d, Vec3 u, double atol, double rtol) {
         add(fabs(d.x), fabs(u.x), atol, rtol);
-        add(hypot(d.y, d.z), hypot(u.y, u.z), atol, rtol);
+        add(tangentialNorm(d.y, d.z), tangentialNorm(u.y, u.z), atol, rtol);
     }
     __device__ void add(double error, double scale, double atol, double rtol) {
-        relative = nanMax(relative, error / (atol + rtol * scale));
+        excess = nanMax(excess, error - (atol + rtol * scale));
         absolute = nanMax(absolute, error);
     }
 };
@@ -76,11 +76,11 @@ __device__ unsigned long long bits(double x) {
 
 // Merges the Local of lane 0 of every warp of the block into acc (one atomic each per block). All threads call it.
 __device__ void blockReduce(const Local& local, Accumulator* acc) {
-    __shared__ double relative[32], absolute[32], direction[32];
+    __shared__ double excess[32], absolute[32], direction[32];
     __shared__ int changed[32];
     const int warp = threadIdx.x / kWarp;
     if (laneIndex() == 0) {
-        relative[warp] = local.relative;
+        excess[warp] = local.excess;
         absolute[warp] = local.absolute;
         direction[warp] = local.direction;
         changed[warp] = local.changed;
@@ -89,12 +89,12 @@ __device__ void blockReduce(const Local& local, Accumulator* acc) {
     if (threadIdx.x != 0) return;
     Local sum;
     for (int k = 0; k < static_cast<int>(blockDim.x / kWarp); ++k) {
-        sum.relative = nanMax(sum.relative, relative[k]);
+        sum.excess = nanMax(sum.excess, excess[k]);
         sum.absolute = nanMax(sum.absolute, absolute[k]);
         sum.direction += direction[k];
         sum.changed |= changed[k];
     }
-    atomicMax(&acc->relative, bits(sum.relative));
+    atomicMax(&acc->excess, bits(sum.excess));
     atomicMax(&acc->absolute, bits(sum.absolute));
     if (sum.direction != 0) atomicAdd(&acc->direction, sum.direction);
     if (sum.changed) atomicOr(&acc->changed, 1);
@@ -154,6 +154,20 @@ __global__ void sharedRowsKernel(BlocksView b, const Control* control, const dou
     for (int i = begin + globalWarp(); i < end; i += warpCount()) sharedRow(b, i, in, out, withInverseD);
 }
 
+// The shared rows of the contacts begin, ..., end - 1 by contact (a warp per contact): t_j += D^-1_jj y_p^T dr_c on its
+// positions p behind its exclusive ones, with atomicAdd (the order of the terms of a row varies from run to run).
+__global__ void sharedScatterKernel(BlocksView b, StateView s, const Control* control, int begin, int end) {
+    if (control->done) return;
+    for (int c = begin + globalWarp(); c < end; c += warpCount()) {
+        const Vec3 dr = load3(s.dr, c);
+        if (isZero(dr)) continue;
+        for (int p = b.split[c] + laneIndex(); p < b.offset[c + 1]; p += kWarp) {
+            const int j = b.row[p];
+            atomicAdd(&s.t[j], b.inverseD[j] * dot(load3(b.y, p), dr));
+        }
+    }
+}
+
 // At most 64 registers per thread, so that the block of tailThreadsPerBlock threads fits on one multiprocessor.
 __global__ void __launch_bounds__(tailThreadsPerBlock) tailKernel(BlocksView b, StateView s, Method m, const Control* control, Accumulator* acc, int firstGroup, int lastGroup) {
     if (control->done) return;
@@ -183,14 +197,15 @@ __global__ void controlKernel(Method m, Control* control, Accumulator* acc) {
         return;
     }
     c.extrapolated = 0;  // the sweep started from its input (Nesterov::beforeSweep)
-    const double relative = __longlong_as_double(static_cast<long long>(sums.relative));
+    const double excess = __longlong_as_double(static_cast<long long>(sums.excess));
     const double absolute = __longlong_as_double(static_cast<long long>(sums.absolute));
     ++c.iterations;
+    if (c.iterations == 1) c.errorFirst = absolute;
     if (sums.changed) c.fresh = 0;
-    if (isnan(relative)) {
+    if (isnan(excess) || !isfinite(absolute) || absolute > m.divergenceGrowth * c.errorFirst) {  // diverged() of solver.hpp
         c.done = 1;
         c.status = kDiverged;
-    } else if (relative <= 1) {
+    } else if (excess == 0) {
         if (c.freshAtStart) {
             c.done = 1;
             c.status = kConverged;
@@ -417,10 +432,13 @@ int threadBlocks(long long items) {
 }  // namespace
 
 void launchGroup(const BlocksView& b, const StateView& s, const Method& m, const Control* control, Accumulator* acc, int begin, int end, int sharedBegin, int sharedEnd, double omega,
-                 cudaStream_t stream) {
+                 bool atomicShared, cudaStream_t stream) {
     const bool shared = sharedBegin < sharedEnd;
     if (end > begin) groupContactsKernel<<<warpBlocks(end - begin), threadsPerBlock, 0, stream>>>(b, s, m, control, acc, begin, end, omega, shared);
-    if (shared) sharedRowsKernel<<<warpBlocks(sharedEnd - sharedBegin), threadsPerBlock, 0, stream>>>(b, control, s.dr, s.t, true, sharedBegin, sharedEnd);
+    if (shared && atomicShared)
+        sharedScatterKernel<<<warpBlocks(end - begin), threadsPerBlock, 0, stream>>>(b, s, control, begin, end);
+    else if (shared)
+        sharedRowsKernel<<<warpBlocks(sharedEnd - sharedBegin), threadsPerBlock, 0, stream>>>(b, control, s.dr, s.t, true, sharedBegin, sharedEnd);
     FFCLIB_CUDA_CHECK(cudaGetLastError());
 }
 

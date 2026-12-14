@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cmath>
+#include <limits>
 #include <string>
 
 #include <ffclib/error.hpp>
@@ -10,6 +12,16 @@ namespace ffclib {
 
 // Coulomb's law (with De Saxce's shift mu ||u_T||) or the convexified law (without), as in error.hpp.
 enum class Law { Coulomb, Convexified };
+
+// Growth of a sweep's absolute error over that of the first sweep beyond which an iteration has diverged: the first
+// error then lies below the rounding of the current one, so the iterate keeps nothing of where it started.
+inline constexpr double kDivergenceGrowth = 1 / std::numeric_limits<double>::epsilon();
+
+// A sweep with absolute error `error` (velocity units) has diverged if that is not finite (NaN or overflow) or exceeds
+// kDivergenceGrowth times the first sweep's error.
+inline bool diverged(double error, double firstError) {
+    return !std::isfinite(error) || error > kDivergenceGrowth * firstError;
+}
 
 struct Result {
     Solution solution;      // the solver's own v (Gauss-Seidel: M^-1 (f + H r + G lambda)), r, lambda

@@ -4,7 +4,8 @@
 //      omega = 1 and 1.5 with both local solvers, to the velocity of the naive Gauss-Seidel solver;
 //   3. a stiff chain (compliance 1e-10 between point masses on the ground): few sweeps where the naive solver
 //      needs many, exact bilateral rows;
-//   4. a converged guess needs one sweep, the sweep limit stops, invalid settings throw;
+//   4. a converged guess needs one sweep, the sweep limit stops, an infinite error stops as diverged, invalid settings
+//      throw;
 //   5. with and without Nesterov's extrapolation: the random problem converges to the naive solver's velocity, with
 //      exact bilateral rows; the stiff chain converges; a converged guess needs one sweep;
 //   6. Alart and Curnier's projections (Coulomb's law): the projection itself, the closed-form point mass, the stiff
@@ -23,6 +24,7 @@
 
 #include <cmath>
 #include <iostream>
+#include <limits>
 #include <random>
 #include <stdexcept>
 #include <string>
@@ -32,8 +34,8 @@
 
 #include <ffclib/coloring.hpp>
 #include <ffclib/cone.hpp>
-#include <ffclib/schur.hpp>
 #include <ffclib/error.hpp>
+#include <ffclib/schur.hpp>
 #include <ffclib/solver/gauss_seidel.hpp>
 #include <ffclib/solver/gpu/contact_math.hpp>
 #include <ffclib/solver/schur_gauss_seidel.hpp>
@@ -123,6 +125,16 @@ void testLimits() {
     st.max_sweeps = 3;
     const ffclib::Result res = ffclib::schurGaussSeidel(test::feasibleProblem(), st);
     expect(!res.converged && res.iterations == st.max_sweeps, "the sweep limit stops");
+
+    // An infinite approach velocity makes the error infinite: the iteration stops as diverged at once. The rule itself:
+    // a non-finite error, or growth beyond kDivergenceGrowth over the first sweep's error.
+    ffclib::Problem infinite = test::feasibleProblem();
+    infinite.w[0] = -std::numeric_limits<double>::infinity();
+    const ffclib::Result stopped = ffclib::schurGaussSeidel(infinite, st);
+    expect(stopped.status.rfind("diverged", 0) == 0 && stopped.iterations == 1, "an infinite error diverges at once (" + stopped.status.substr(0, 20) + ")");
+    expect(ffclib::diverged(std::numeric_limits<double>::infinity(), 1) && ffclib::diverged(std::nan(""), 1) && ffclib::diverged(2 * ffclib::kDivergenceGrowth, 1) &&
+               !ffclib::diverged(ffclib::kDivergenceGrowth, 1) && !ffclib::diverged(0, 0),
+           "divergence: non-finite or grown beyond kDivergenceGrowth");
 
     auto rejects = [](const ffclib::SchurGaussSeidelSettings& bad) {
         try {

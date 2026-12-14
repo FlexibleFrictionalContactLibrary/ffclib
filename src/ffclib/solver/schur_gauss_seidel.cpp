@@ -211,10 +211,10 @@ struct ContactUpdate {
 ContactUpdate updateContact(const SchurGaussSeidelSettings& st, double omega, double mu, const Eigen::Matrix3d& W, double rho, const Eigen::Vector3d& r0, const Eigen::Vector3d& u) {
     const double step = st.relaxation * rho;
     Eigen::Vector3d uHat = u;
-    if (st.law == Law::Coulomb) uHat[0] += mu * std::hypot(u[1], u[2]);
+    if (st.law == Law::Coulomb) uHat[0] += mu * tangentialNorm(u[1], u[2]);
     ContactUpdate update;
     update.r = projectOntoFrictionCone(r0 - step * uHat, mu);
-    update.naturalMap = (r0 - update.r) / step;
+    update.naturalMap = (1 / step) * (r0 - update.r);  // as the GPU's projectionStep (contact_math.hpp)
     switch (st.local_solver) {
         case LocalSolver::ProjectSoc:
             if (omega != st.relaxation) update.r = projectOntoFrictionCone(r0 - omega * rho * uHat, mu);
@@ -231,27 +231,26 @@ ContactUpdate updateContact(const SchurGaussSeidelSettings& st, double omega, do
     return update;
 }
 
-// The errors of a sweep: the largest relative to its tolerance (<= 1: converged), and the largest absolute one
-// (velocity units) for Nesterov's restart, since the relative one saturates at 1 / rtol where an error is as large as
-// its scale.
+// The errors of a sweep: the largest excess of an error over its tolerance (velocity units; 0: every error within its
+// tolerance, the sweep converged), and the largest absolute error for Nesterov's restart and the divergence test.
 struct SweepError {
-    double relative{0}, absolute{0};
+    double excess{0}, absolute{0};
 
     // A contact's natural map d at velocity u: normal and tangential part against atol + rtol |u_N| and
     // atol + rtol ||u_T||.
     void addContact(const Eigen::Vector3d& d, const Eigen::Vector3d& u, double atol, double rtol) {
         add(std::abs(d[0]), std::abs(u[0]), atol, rtol);
-        add(std::hypot(d[1], d[2]), std::hypot(u[1], u[2]), atol, rtol);
+        add(tangentialNorm(d[1], d[2]), tangentialNorm(u[1], u[2]), atol, rtol);
     }
 
     void add(double error, double scale, double atol, double rtol) {
-        relative = nanMax(relative, error / (atol + rtol * scale));
+        excess = nanMax(excess, error - (atol + rtol * scale));
         absolute = nanMax(absolute, error);
     }
 
     // The errors of both (the maximum does not depend on the order: merged across threads).
     void merge(const SweepError& other) {
-        relative = nanMax(relative, other.relative);
+        excess = nanMax(excess, other.excess);
         absolute = nanMax(absolute, other.absolute);
     }
 };
@@ -501,6 +500,7 @@ Result schurGaussSeidel(const Problem& pb, const SchurGaussSeidelSettings& st, c
     Vector dr = blocks.sharedRows() > 0 ? Vector::Zero(3 * pb.nc()) : Vector();
     Nesterov nesterov(st.nesterov, {&s.r}, {&t}, threads);
     bool fresh = true;  // t was computed from r, not accumulated by scatters or extrapolated
+    double firstError = 0;
     res.status = "sweep limit";
     while (res.iterations < st.max_sweeps) {
         const bool freshAtStart = fresh;
@@ -508,12 +508,13 @@ Result schurGaussSeidel(const Problem& pb, const SchurGaussSeidelSettings& st, c
         bool changed = false;
         const SweepError error = grouped ? groupSweep(mu, st, blocks, omega, threads, q, s.r, t, dr, changed) : sweep(mu, st, blocks, q, s.r, t, changed);
         ++res.iterations;
+        if (res.iterations == 1) firstError = error.absolute;
         if (changed) fresh = false;
-        if (std::isnan(error.relative)) {
-            res.status = "diverged (NaN)";
+        if (std::isnan(error.excess) || diverged(error.absolute, firstError)) {
+            res.status = "diverged";
             break;
         }
-        if (error.relative <= 1) {
+        if (error.excess == 0) {
             if (freshAtStart) {
                 res.converged = true;
                 res.status = "converged";

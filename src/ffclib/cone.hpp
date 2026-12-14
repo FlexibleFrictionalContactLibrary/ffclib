@@ -15,10 +15,16 @@
 // every x = proj_{K_mu}(x) + proj_{-K_mu*}(x), the two parts orthogonal.
 namespace ffclib {
 
+// ||(a, b)||, without std::hypot's scaling (several times slower): overflows only beyond 1e154, where an iteration has
+// diverged long before.
+inline double tangentialNorm(double a, double b) {
+    return std::sqrt(a * a + b * b);
+}
+
 // proj_{K_mu}(x): zero for x in the polar cone -K_mu* (tested first: at mu = 0 it catches every point with x_N <= 0),
 // x itself for x in K_mu, otherwise the closest point on the boundary.
 inline Eigen::Vector3d projectOntoFrictionCone(const Eigen::Vector3d& x, double mu) {
-    const double tNorm = std::hypot(x[1], x[2]);
+    const double tNorm = tangentialNorm(x[1], x[2]);
     if (mu * tNorm <= -x[0]) return Eigen::Vector3d::Zero();
     if (tNorm <= mu * x[0]) return x;
     // The closest boundary point (r, mu r x_T / ||x_T||) with r = (x_N + mu ||x_T||) / (1 + mu^2); tNorm > 0 here.
@@ -33,7 +39,7 @@ inline Eigen::Vector3d projectOntoFrictionCone(const Eigen::Vector3d& x, double 
 // on the boundary then.
 inline Eigen::Vector3d projectAlartCurnier(const Eigen::Vector3d& x, double mu) {
     const double normal = std::max(0.0, x[0]);
-    const double tNorm = std::hypot(x[1], x[2]);
+    const double tNorm = tangentialNorm(x[1], x[2]);
     const double radius = mu * normal;
     if (tNorm <= radius) return {normal, x[1], x[2]};
     const double scaleT = radius / tNorm;  // tNorm > radius >= 0

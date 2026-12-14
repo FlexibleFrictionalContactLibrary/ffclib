@@ -1,8 +1,9 @@
 // The Schur-complement Gauss-Seidel solver on the GPU (schur_gauss_seidel_gpu.hpp), against the CPU solver with the
 // same settings (exit code 77, a skipped test, without a CUDA device):
 //   1. the final balance of the Device setup (cuDSS solve with refinement) for a given r: the CPU's (v, lambda);
-//   2. the colored, relaxed and Jacobi sweep after 1, 5 and 50 sweeps, with and without Nesterov, both setups: the CPU's
-//      iterates up to rounding (the sums run in another order; the Device setup's Y and rho come from cuDSS);
+//   2. the colored, relaxed and Jacobi sweep after 1, 5 and 50 sweeps, with and without Nesterov, both setups, the shared
+//      rows by row and by contact (atomic_shared_rows): the CPU's iterates up to rounding (the sums run in another
+//      order; the Device setup's Y and rho come from cuDSS);
 //   3. converged runs: both converge, with about as many sweeps, to the same r;
 //   4. the closed-form sliding point mass; the limits (a sweep limit of 0, invalid settings).
 
@@ -64,35 +65,38 @@ void testAgainstCpu() {
     for (const Case& c : cases)
         for (const ffclib::Sweep sweep : {ffclib::Sweep::Colored, ffclib::Sweep::Relaxed, ffclib::Sweep::Jacobi})
             for (const ffclib::GpuSetup setup : {ffclib::GpuSetup::Host, ffclib::GpuSetup::Device})
-                for (const bool nesterov : {false, true}) {
-                    ffclib::SchurGaussSeidelSettings st;
-                    st.law = c.law;
-                    st.sweep = sweep;
-                    st.interface_multiplicity = 4;
-                    st.nesterov = nesterov;
-                    st.threads = 1;
-                    ffclib::GpuSettings gs;
-                    gs.setup = setup;
-                    gs.check_interval = 3;  // batches that end inside the sweep limits
-                    const std::string what = ", " + c.name + ", " + sweepName(sweep) + ", " + setupName(setup) + (nesterov ? ", Nesterov" : "");
-                    const double tolerance = setup == ffclib::GpuSetup::Host ? 1e-10 : 1e-8;
-                    for (const int sweeps : {1, 5, 50}) {
-                        st.atol = 1e-300;
-                        st.max_sweeps = sweeps;
+                for (const bool nesterov : {false, true})
+                    for (const bool atomic : {false, true}) {
+                        if (atomic && (sweep == ffclib::Sweep::Colored || setup == ffclib::GpuSetup::Device)) continue;  // no shared rows; the setup does not matter
+                        ffclib::SchurGaussSeidelSettings st;
+                        st.law = c.law;
+                        st.sweep = sweep;
+                        st.interface_multiplicity = 4;
+                        st.nesterov = nesterov;
+                        st.threads = 1;
+                        ffclib::GpuSettings gs;
+                        gs.setup = setup;
+                        gs.check_interval = 3;  // batches that end inside the sweep limits
+                        gs.atomic_shared_rows = atomic;
+                        const std::string what = ", " + c.name + ", " + sweepName(sweep) + ", " + setupName(setup) + (nesterov ? ", Nesterov" : "") + (atomic ? ", atomic shared rows" : "");
+                        const double tolerance = setup == ffclib::GpuSetup::Host ? 1e-10 : 1e-8;
+                        for (const int sweeps : {1, 5, 50}) {
+                            st.atol = 1e-300;
+                            st.max_sweeps = sweeps;
+                            const ffclib::Result cpu = ffclib::schurGaussSeidel(c.pb, st);
+                            const ffclib::Result gpu = ffclib::schurGaussSeidelGpu(c.pb, st, gs);
+                            const double difference = relativeDifference(gpu.solution.r, cpu.solution.r);
+                            expect(gpu.iterations == sweeps && difference <= tolerance,
+                                   "GPU = CPU after " + std::to_string(sweeps) + " sweeps" + what + " (difference " + std::to_string(difference) + ")");
+                        }
+                        st.atol = 1e-8;
+                        st.max_sweeps = 20000;
                         const ffclib::Result cpu = ffclib::schurGaussSeidel(c.pb, st);
                         const ffclib::Result gpu = ffclib::schurGaussSeidelGpu(c.pb, st, gs);
-                        const double difference = relativeDifference(gpu.solution.r, cpu.solution.r);
-                        expect(gpu.iterations == sweeps && difference <= tolerance,
-                               "GPU = CPU after " + std::to_string(sweeps) + " sweeps" + what + " (difference " + std::to_string(difference) + ")");
+                        std::cout << "converged" << what << ": CPU " << cpu.iterations << " sweeps (" << cpu.status.substr(0, cpu.status.find(' ')) << "), GPU " << gpu.iterations << " sweeps\n";
+                        expect(gpu.converged == cpu.converged && std::abs(gpu.iterations - cpu.iterations) <= 2 + cpu.iterations / 10 && relativeDifference(gpu.solution.r, cpu.solution.r) <= 1e-5,
+                               "converged run as on the CPU" + what);
                     }
-                    st.atol = 1e-8;
-                    st.max_sweeps = 20000;
-                    const ffclib::Result cpu = ffclib::schurGaussSeidel(c.pb, st);
-                    const ffclib::Result gpu = ffclib::schurGaussSeidelGpu(c.pb, st, gs);
-                    std::cout << "converged" << what << ": CPU " << cpu.iterations << " sweeps (" << cpu.status.substr(0, cpu.status.find(' ')) << "), GPU " << gpu.iterations << " sweeps\n";
-                    expect(gpu.converged == cpu.converged && std::abs(gpu.iterations - cpu.iterations) <= 2 + cpu.iterations / 10 && relativeDifference(gpu.solution.r, cpu.solution.r) <= 1e-5,
-                           "converged run as on the CPU" + what);
-                }
 }
 
 void testClosedForm() {

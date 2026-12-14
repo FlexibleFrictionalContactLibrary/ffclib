@@ -52,6 +52,7 @@ Result gaussSeidel(const Problem& pb, const GaussSeidelSettings& st, const Solut
     auto relative = [&](double error, double scale) { return error / (st.atol + st.rtol * scale); };
     Nesterov nesterov(st.nesterov, {&s.r, &s.lambda}, {&v});
     int sweep = 0;
+    double firstError = 0;
     res.status = "sweep limit";
     while (sweep < st.max_sweeps) {
         nesterov.beforeSweep();
@@ -76,18 +77,19 @@ Result gaussSeidel(const Problem& pb, const GaussSeidelSettings& st, const Solut
             Eigen::Vector3d u;
             for (int j = 0; j < 3; ++j) u[j] = pb.H.col(3 * c + j).dot(v) + pb.w[3 * c + j];
             Eigen::Vector3d uHat = u;
-            if (st.law == Law::Coulomb) uHat[0] += pb.mu[c] * std::hypot(u[1], u[2]);
+            if (st.law == Law::Coulomb) uHat[0] += pb.mu[c] * tangentialNorm(u[1], u[2]);
             const double step = st.relaxation * rho[c];
             const Eigen::Vector3d rc = s.r.segment<3>(3 * c);
             const Eigen::Vector3d delta = projectOntoFrictionCone(rc - step * uHat, pb.mu[c]) - rc;
             note(std::abs(delta[0]) / step, std::abs(u[0]));
-            note(std::hypot(delta[1], delta[2]) / step, std::hypot(u[1], u[2]));
+            note(tangentialNorm(delta[1], delta[2]) / step, tangentialNorm(u[1], u[2]));
             s.r.segment<3>(3 * c) += delta;
             for (int j = 0; j < 3; ++j) v += delta[j] * MinvH.col(3 * c + j);
         }
         ++sweep;
-        if (std::isnan(worst)) {
-            res.status = "diverged (NaN)";
+        if (sweep == 1) firstError = largest;
+        if (std::isnan(worst) || diverged(largest, firstError)) {
+            res.status = "diverged";
             break;
         }
         if (worst <= 1) {

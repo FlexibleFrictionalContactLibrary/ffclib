@@ -109,6 +109,8 @@ void printHelp(std::FILE* stream, const char* program) {
                  "  --check-interval N     schur-gauss-seidel-gpu: sweeps between two reads of the device's state\n"
                  "                         (default 10)\n"
                  "  --no-graphs            schur-gauss-seidel-gpu: launch the kernels one by one, without CUDA graphs\n"
+                 "  --atomic-shared-rows   schur-gauss-seidel-gpu: update the rows shared within a group by contact with\n"
+                 "                         atomicAdd (balanced, but the rounding varies from run to run)\n"
                  "  --timings              schur-gauss-seidel-gpu: print the timings as \"name value\" lines\n"
                  "  --cold                 start from zero instead of the file's first guess (Gauss-Seidel solvers);\n"
                  "                         a switch without value\n"
@@ -144,7 +146,7 @@ int run(int argc, char** argv) {
     // schur-gauss-seidel-gpu (unused in a build without CUDA)
     std::string gpuSetup = "host";
     [[maybe_unused]] int checkInterval = ffclib::GpuSettings{}.check_interval;
-    [[maybe_unused]] bool graphs = true, timings = false;
+    [[maybe_unused]] bool graphs = true, timings = false, atomicShared = false;
     for (int i = 2; i < argc; ++i) {
         const std::string arg = argv[i];
         const char* value = i + 1 < argc ? argv[i + 1] : "";
@@ -162,6 +164,10 @@ int run(int argc, char** argv) {
         }
         if (arg == "--timings") {
             timings = true;
+            continue;
+        }
+        if (arg == "--atomic-shared-rows") {
+            atomicShared = true;
             continue;
         }
         static const std::vector<std::string> kValued = {"--solver",   "--atol",  "--rtol",    "--max-iterations",         "--out",        "--law",       "--relaxation",    "--form",
@@ -301,6 +307,7 @@ int run(int argc, char** argv) {
              gpu.setup = gpuSetup == "device" ? ffclib::GpuSetup::Device : ffclib::GpuSetup::Host;
              gpu.check_interval = checkInterval;
              gpu.cuda_graphs = graphs;
+             gpu.atomic_shared_rows = atomicShared;
              ffclib::SchurGaussSeidelSettings settings = schurSettings(ffclib::LocalSolver::ProjectSoc);
              if (settings.sweep == ffclib::Sweep::Sequential) settings.sweep = ffclib::Sweep::Colored;
              ffclib::GpuTimings timing;

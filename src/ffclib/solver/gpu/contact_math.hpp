@@ -35,10 +35,14 @@ FFCLIB_HD inline double dot(Vec3 a, Vec3 b) {
 FFCLIB_HD inline bool isZero(Vec3 a) {
     return a.x == 0 && a.y == 0 && a.z == 0;
 }
+// ||(a, b)|| as cone.hpp's tangentialNorm().
+FFCLIB_HD inline double tangentialNorm(double a, double b) {
+    return sqrt(a * a + b * b);
+}
 
 // proj_{K_mu}(x), as projectOntoFrictionCone() of cone.hpp.
 FFCLIB_HD inline Vec3 projectOntoFrictionCone(Vec3 x, double mu) {
-    const double tNorm = hypot(x.y, x.z);
+    const double tNorm = tangentialNorm(x.y, x.z);
     if (mu * tNorm <= -x.x) return {0, 0, 0};
     if (tNorm <= mu * x.x) return x;
     const double r = (x.x + mu * tNorm) / (1 + mu * mu);
@@ -55,10 +59,10 @@ struct ContactStep {
 FFCLIB_HD inline ContactStep projectionStep(bool coulomb, double mu, double rho, double relaxation, double omega, Vec3 r0, Vec3 u) {
     const double step = relaxation * rho;
     Vec3 uHat = u;
-    if (coulomb) uHat.x += mu * hypot(u.y, u.z);
+    if (coulomb) uHat.x += mu * tangentialNorm(u.y, u.z);
     ContactStep out;
     out.r = projectOntoFrictionCone(r0 - step * uHat, mu);
-    out.naturalMap = (r0 - out.r) / step;
+    out.naturalMap = (1 / step) * (r0 - out.r);  // one division: three cost the contact kernel 4 registers
     if (omega != relaxation) out.r = projectOntoFrictionCone(r0 - omega * rho * uHat, mu);
     return out;
 }
