@@ -106,8 +106,12 @@ if(FFCLIB_WITH_CUDA)
     target_sources(ffclib PRIVATE src/ffclib/solver/gpu/schur_gauss_seidel_gpu.cpp src/ffclib/solver/gpu/cudss_factor.cpp src/ffclib/solver/gpu/kernels.cu)
     set_target_properties(ffclib PROPERTIES CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED ON)
     target_link_libraries(ffclib PRIVATE CUDA::cudart CUDSS::CUDSS)
-    # cuDSS >= 1.0 loads the toolkit's cuBLAS and NVRTC by soname and has no RPATH to them; CMake leaves CUDA's
-    # implicit link directory out of ffclib's RPATH, so add it explicitly (DT_RPATH also covers libcudss's needs).
+    # cuDSS >= 1.0 needs the toolkit's cuBLAS and NVRTC and has no RPATH to them. Linking them into ffclib lets the
+    # linker resolve libcudss's symbols when it links an executable (ffclib calls neither, so --as-needed must not drop
+    # them). At run time libcudss asks for them by soname; CMake leaves CUDA's implicit link directory out of ffclib's
+    # RPATH, so add it explicitly (DT_RPATH also covers libcudss's needs).
+    target_link_libraries(ffclib PRIVATE CUDA::cublas CUDA::nvrtc)
+    target_link_options(ffclib PRIVATE LINKER:--no-as-needed)
     set_property(TARGET ffclib APPEND PROPERTY BUILD_RPATH "${CUDAToolkit_LIBRARY_DIR}")
     set_property(TARGET ffclib APPEND PROPERTY INSTALL_RPATH "${CUDAToolkit_LIBRARY_DIR}")
     target_compile_definitions(ffclib PUBLIC FFCLIB_WITH_CUDA)
