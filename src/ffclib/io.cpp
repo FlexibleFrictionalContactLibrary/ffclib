@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <climits>
 #include <cstdint>
+#include <cstdio>
 #include <filesystem>
 #include <stdexcept>
 
@@ -210,6 +211,36 @@ CSC readMatrix(hid_t loc, const std::string& name) {
     return A;
 }
 
+// The symmetric matrix that the stored square matrix A stands for (FORMAT.md: M and C). fclib does not say which
+// triangles a file stores: nonzero entries strictly on one side of the diagonal are one triangle, mirrored
+// (A + A^T - diag A); otherwise the result is the symmetric part (A + A^T) / 2, which is A itself for a symmetric or
+// diagonal A. Every change appends a warning that begins with `what`, e.g. "file.hdf5: M".
+CSC symmetric(const CSC& A, const std::string& what, std::vector<std::string>& warnings) {
+    if (A.rows() != A.cols()) return A;  // check() rejects it
+    bool upper = false, lower = false;
+    for (Eigen::Index j = 0; j < A.outerSize(); ++j)
+        for (CSC::InnerIterator it(A, j); it; ++it)
+            if (it.value() != 0) {
+                upper = upper || it.row() < j;
+                lower = lower || it.row() > j;
+            }
+    if (upper && !lower) {
+        warnings.push_back(what + " stores only its upper triangle; the lower one is its mirror image");
+        return A.selfadjointView<Eigen::Upper>();
+    }
+    if (lower && !upper) {
+        warnings.push_back(what + " stores only its lower triangle; the upper one is its mirror image");
+        return A.selfadjointView<Eigen::Lower>();
+    }
+    const CSC At = A.transpose();
+    const double asymmetry = CSC(A - At).norm();
+    if (asymmetry == 0) return A;
+    char relative[32];
+    std::snprintf(relative, sizeof relative, "%.3e", asymmetry / CSC(A + At).norm());
+    warnings.push_back(what + " is not symmetric (||A - A^T|| / ||A + A^T|| = " + relative + ", Frobenius norms) and is replaced by its symmetric part (A + A^T) / 2");
+    return 0.5 * (A + At);
+}
+
 Solution readSolution(hid_t loc, const Problem& pb, const std::string& what) {
     Solution s;
     s.v = readVector(loc, "v");
@@ -231,14 +262,14 @@ Record read(const std::string& path) {
 
     Record rec;
     Problem& pb = rec.problem;
-    pb.M = readMatrix(g, "M");
+    pb.M = symmetric(readMatrix(g, "M"), path + ": M", rec.warnings);
     pb.H = readMatrix(g, "H");
     pb.G = exists(g, "G") ? readMatrix(g, "G") : CSC(pb.M.rows(), 0);
     pb.f = readVector(g, "vectors/f");
     pb.w = readVector(g, "vectors/w");
     pb.mu = readVector(g, "vectors/mu");
     pb.b = exists(g, "vectors/b") ? readVector(g, "vectors/b") : Vector();
-    pb.C = exists(g, "C") ? readMatrix(g, "C") : CSC(pb.b.size(), pb.b.size());
+    pb.C = exists(g, "C") ? symmetric(readMatrix(g, "C"), path + ": C", rec.warnings) : CSC(pb.b.size(), pb.b.size());
     try {
         check(pb);
     } catch (const std::invalid_argument& e) {

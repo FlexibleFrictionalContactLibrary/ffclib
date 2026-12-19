@@ -22,11 +22,13 @@ struct Info {
 struct Record {
     Problem problem;
     Info info;
-    std::optional<Solution> solution;  // /solution, e.g. the producer's
-    std::vector<Solution> guesses;     // /guesses, e.g. the producer's warm start
+    std::optional<Solution> solution;   // /solution, e.g. the producer's
+    std::vector<Solution> guesses;      // /guesses, e.g. the producer's warm start
+    std::vector<std::string> warnings;  // what read() changed in the stored problem (FORMAT.md: symmetric M and C); write() ignores it
 };
 
-// Throws std::runtime_error if the file cannot be read or holds no valid 3D global problem (check()).
+// Throws std::runtime_error if the file cannot be read or holds no valid 3D global problem (check()). M and C are
+// made symmetric as FORMAT.md describes, with a warning in Record::warnings for each that changes.
 Record read(const std::string& path);
 
 // Writes `record` to `path`, replacing an existing file. Throws std::invalid_argument for an invalid record

@@ -256,6 +256,7 @@ int run(int argc, char** argv) {
         std::printf("%-16s balance %.3e, bilateral %.3e, contacts Coulomb %.3e, convexified %.3e\n", what, e.balance, e.bilateral, e.coulomb, e.convexified);
     };
     const ffclib::Record rec = ffclib::read(argv[1]);
+    for (const std::string& warning : rec.warnings) std::fprintf(stderr, "warning: %s\n", warning.c_str());
     const ffclib::Problem& pb = rec.problem;
     std::printf("%s: nv %d, nc %d, nb %d\n", argv[1], pb.nv(), pb.nc(), pb.nb());
     if (rec.solution) {

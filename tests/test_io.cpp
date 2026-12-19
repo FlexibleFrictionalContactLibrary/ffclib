@@ -3,7 +3,8 @@
 //   2. fclib reads our files, and we read files that fclib wrote;
 //   3. check();
 //   4. the three storages of a matrix group (FORMAT.md's example);
-//   5. invalid files fail with an exception.
+//   5. M and C read from a stored diagonal, upper, lower, symmetric and not symmetric matrix;
+//   6. invalid files fail with an exception.
 
 #include <cstdlib>
 #include <filesystem>
@@ -167,6 +168,63 @@ void testStorages(const std::string& dir) {
     }
 }
 
+// Replaces the matrix group `name` (e.g. "/fclib_global/M") of the file at `path` by A in compressed columns, past
+// write()'s check().
+void storeMatrix(const std::string& path, const char* name, ffclib::CSC A) {
+    A.makeCompressed();
+    const hid_t file = H5Fopen(path.c_str(), H5F_ACC_RDWR, H5P_DEFAULT);
+    const hid_t g = H5Gopen2(file, name, H5P_DEFAULT);
+    for (const char* dataset : {"nzmax", "m", "n", "nz", "p", "i", "x"}) H5Ldelete(g, dataset, H5P_DEFAULT);
+    const int nzmax = static_cast<int>(A.nonZeros()), m = static_cast<int>(A.rows()), n = static_cast<int>(A.cols()), nz = -1;
+    const hsize_t one = 1, np = static_cast<hsize_t>(A.cols() + 1), nx = static_cast<hsize_t>(A.nonZeros());
+    H5LTmake_dataset_int(g, "nzmax", 1, &one, &nzmax);
+    H5LTmake_dataset_int(g, "m", 1, &one, &m);
+    H5LTmake_dataset_int(g, "n", 1, &one, &n);
+    H5LTmake_dataset_int(g, "nz", 1, &one, &nz);
+    H5LTmake_dataset_int(g, "p", 1, &np, A.outerIndexPtr());
+    H5LTmake_dataset_int(g, "i", 1, &nx, A.innerIndexPtr());
+    H5LTmake_dataset_double(g, "x", 1, &nx, A.valuePtr());
+    H5Gclose(g);
+    H5Fclose(file);
+}
+
+void testSymmetric(const std::string& dir) {
+    // M couples dofs 3 and 4 of each of the two bodies, C rows 0 and 1. The not symmetric A holds 4 S(i, j) and
+    // -2 S(j, i) of the symmetric S: both triangles stay nonzero, and (A + A^T) / 2 = S without rounding.
+    const ffclib::Record rec = test::randomRecord(2, 3, 4, true, true, 9);
+    struct Matrix {
+        const char* name;
+        const ffclib::CSC& symmetric;
+        Eigen::Index i, j;
+    };
+    const std::string path = dir + "/symmetric.hdf5";
+    for (const Matrix& m : {Matrix{"M", rec.problem.M, 3, 4}, Matrix{"C", rec.problem.C, 0, 1}}) {
+        const ffclib::CSC& S = m.symmetric;
+        const ffclib::CSC diagonal = ffclib::CSC(S.diagonal().asDiagonal());
+        ffclib::CSC asymmetric = S;
+        asymmetric.coeffRef(m.i, m.j) *= 4;
+        asymmetric.coeffRef(m.j, m.i) *= -2;
+        struct Case {
+            const char* name;
+            ffclib::CSC stored, expected;
+            std::size_t warnings;
+        };
+        const std::vector<Case> cases = {
+            {"diagonal", diagonal, diagonal, 0}, {"upper triangle", S.triangularView<Eigen::Upper>(), S, 1}, {"lower triangle", S.triangularView<Eigen::Lower>(), S, 1}, {"symmetric", S, S, 0},
+            {"not symmetric", asymmetric, S, 1},
+        };
+        for (const Case& c : cases) {
+            ffclib::write(path, rec);
+            storeMatrix(path, (std::string("/fclib_global/") + m.name).c_str(), c.stored);
+            const ffclib::Record back = ffclib::read(path);
+            const ffclib::CSC& read = m.name == std::string("M") ? back.problem.M : back.problem.C;
+            const std::string what = std::string(m.name) + " stored as a " + c.name + " matrix";
+            expect(same(read, c.expected), what + ": read back");
+            expect(back.warnings.size() == c.warnings, what + ": warnings");
+        }
+    }
+}
+
 bool rejected(const ffclib::Problem& pb) {
     try {
         ffclib::check(pb);
@@ -226,6 +284,7 @@ int main() {
     testRoundTrip(dir);
     testFclib(dir);
     testStorages(dir);
+    testSymmetric(dir);
     testCheck();
     testInvalidFiles(dir);
     std::filesystem::remove_all(dir);
