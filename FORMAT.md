@@ -18,10 +18,15 @@ K*_μ ∋ û_c ⊥ r_c ∈ K_μ                 per contact, K_μ = {r : ‖r_T�
 Requirements:
 
 * `M` (nv × nv) is symmetric positive definite.
-* `C` (nb × nb) is symmetric positive semidefinite (a compliance), with both triangles stored. The reader checks
-  the symmetry; semidefiniteness is assumed. With M ≻ 0 it makes the Schur complement GᵀM⁻¹G + C of the bilateral
-  rows positive semidefinite and the convexified problem convex.
+* `C` (nb × nb) is symmetric positive semidefinite (a compliance); semidefiniteness is assumed. With M ≻ 0 it makes
+  the Schur complement GᵀM⁻¹G + C of the bilateral rows positive semidefinite and the convexified problem convex.
 * `μ ≥ 0`; `μ = 0` is a frictionless contact.
+
+**Symmetric matrices.** fclib does not say which triangles of `M` are stored, so the reader decides once per
+matrix, for `M` and `C`, from the stored matrix A: if all nonzero entries off the diagonal lie on one side of it, A
+is one triangle, mirrored: A + Aᵀ − diag A (LMGC90's files store the upper triangle of `M`). Otherwise the matrix is
+the symmetric part (A + Aᵀ)/2, which is A itself for a symmetric or diagonal A (siconos's files may store an `M` that
+is not symmetric). Every changed matrix comes with a warning (`Record::warnings`); the writer stores both triangles.
 
 Further structure (bodies, articulated components) is not stored: a solver that needs it finds it in the
 sparsity patterns of `M`, `H`, `G` and `C`.

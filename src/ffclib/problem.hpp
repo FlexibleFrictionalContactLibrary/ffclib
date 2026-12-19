@@ -21,7 +21,7 @@ using CSC = Eigen::SparseMatrix<double, Eigen::ColMajor, int>;
 using CSR = Eigen::SparseMatrix<double, Eigen::RowMajor, int>;
 
 struct Problem {
-    CSC M;      // nv x nv
+    CSC M;      // nv x nv, both triangles stored
     CSC H;      // nv x 3 nc, the columns (N, T1, T2) of each contact
     CSC G;      // nv x nb
     CSC C;      // nb x nb, both triangles stored; no entries: perfect constraints
